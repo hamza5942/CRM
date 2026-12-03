@@ -10,7 +10,7 @@ import { apiRequest } from "../lib/api";
 const SESSION_STORAGE_KEY = "codex.auth.session.v1";
 const LEGACY_SESSION_STORAGE_KEY = "northstar.auth.session";
 const VALID_ROLES = ["admin", "employee"];
-const EMPLOYEE_PATHS = ["/attendance", "/tasks"];
+const EMPLOYEE_PATHS = ["/attendance", "/tasks", "/suite"];
 
 function isValidSession(value) {
   return (
@@ -72,6 +72,8 @@ export default function AuthShell({ children }) {
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState("");
   const [loginPending, setLoginPending] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [immersiveWorkspace, setImmersiveWorkspace] = useState(false);
 
   useEffect(() => {
     try {
@@ -173,17 +175,36 @@ export default function AuthShell({ children }) {
     return <div aria-label="Opening your workspace" className="min-h-screen bg-slate-50" role="status" />;
   }
 
+  const isSuiteRoute = pathname === "/suite";
+  const effectiveCollapsed = isSuiteRoute ? sidebarCollapsed : false;
+  const effectiveImmersive = isSuiteRoute && immersiveWorkspace;
+
   return (
-    <AuthContext.Provider value={{ session, logout }}>
+    <AuthContext.Provider
+      value={{
+        session,
+        logout,
+        sidebarCollapsed: effectiveCollapsed,
+        setSidebarCollapsed,
+        immersiveWorkspace: effectiveImmersive,
+        setImmersiveWorkspace,
+      }}
+    >
       <Sidebar
+        collapsed={effectiveCollapsed}
         designation={session.designation}
         email={session.email}
         fullName={session.fullName}
         onLogout={logout}
+        onToggleCollapse={() => setSidebarCollapsed((current) => !current)}
         role={session.role}
       />
-      <main className="min-h-screen md:pl-64">
-        <div className="mx-auto w-full max-w-[1600px] px-4 py-6 sm:px-6 lg:px-9 lg:py-8">{children}</div>
+      <main className={`min-h-screen transition-[padding] duration-200 ${effectiveCollapsed ? "md:pl-20" : "md:pl-64"}`}>
+        {effectiveImmersive ? (
+          children
+        ) : (
+          <div className="mx-auto w-full max-w-[1600px] px-4 py-6 sm:px-6 lg:px-9 lg:py-8">{children}</div>
+        )}
       </main>
     </AuthContext.Provider>
   );

@@ -1,9 +1,10 @@
 "use client";
 
 import Link from "next/link";
+import Image from "next/image";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
-import { Download, ExternalLink, Laptop, LogOut, Sparkles, X } from "lucide-react";
+import { ChevronRight, Download, Laptop, LogOut, PanelLeftClose, X } from "lucide-react";
 import CompanyLogo from "./CompanyLogo";
 import { useRealtimeStatus } from "../lib/realtime";
 
@@ -17,6 +18,7 @@ const navigation = [
   { label: "Attendance", href: "/attendance", icon: "clock" },
   { label: "Task Sheets", href: "/tasks", icon: "check" },
   { label: "Employees", href: "/employees", icon: "users" },
+  { label: "Codex Suite", href: "/suite", icon: "suite", badge: "Suite" },
 ];
 
 function NavIcon({ name }) {
@@ -59,6 +61,14 @@ function NavIcon({ name }) {
         <path d="M20 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75" />
       </>
     ),
+    suite: (
+      <>
+        <rect x="3" y="3" width="8" height="8" rx="2" />
+        <rect x="13" y="3" width="8" height="8" rx="2" />
+        <rect x="3" y="13" width="8" height="8" rx="2" />
+        <path d="M17 13v8M13 17h8" />
+      </>
+    ),
   };
 
   return (
@@ -77,7 +87,17 @@ function NavIcon({ name }) {
   );
 }
 
-function SidebarContents({ pathname, closeMenu, role, email, fullName, designation, onLogout }) {
+function SidebarContents({
+  pathname,
+  closeMenu,
+  role,
+  email,
+  fullName,
+  designation,
+  onLogout,
+  collapsed = false,
+  onToggleCollapse,
+}) {
   const employeeView = role === "employee";
   const realtimeStatus = useRealtimeStatus();
   const [installed, setInstalled] = useState(true);
@@ -99,37 +119,79 @@ function SidebarContents({ pathname, closeMenu, role, email, fullName, designati
   };
 
   const visibleNavigation = employeeView
-    ? navigation.filter((item) => ["/attendance", "/tasks"].includes(item.href))
+    ? navigation.filter((item) => ["/attendance", "/tasks", "/suite"].includes(item.href))
     : navigation;
 
   const isLive = realtimeStatus === "connected";
 
   return (
-    <div className="flex h-full flex-col px-4 py-5">
+    <div className={`flex h-full flex-col py-5 ${collapsed ? "items-center px-2.5" : "px-4"}`}>
       {/* Top Header & Logo */}
-      <Link
-        aria-label="Codex Solutions home"
-        className="mb-8 flex flex-col items-start gap-2 px-2"
-        href={employeeView ? "/tasks" : "/"}
-        onClick={closeMenu}
-      >
-        <CompanyLogo className="h-12 w-44" />
-        <span className="text-[11px] font-medium tracking-[0.16em] text-slate-400 uppercase">
-          {employeeView ? "employee workspace" : "admin workspace"}
-        </span>
-      </Link>
+      {collapsed ? (
+        <div className="mb-6 flex flex-col items-center gap-3">
+          <Link
+            aria-label="Codex Solutions home"
+            className="flex h-10 w-10 items-center justify-center rounded-xl bg-white/10 ring-1 ring-white/15 transition hover:bg-white/15"
+            href={employeeView ? "/tasks" : "/"}
+            onClick={closeMenu}
+            title="Codex Solutions"
+          >
+            <Image alt="Codex Solutions" className="h-7 w-7 rounded-lg object-cover" height={28} src="/icon.png" width={28} />
+          </Link>
+          {onToggleCollapse && (
+            <button
+              aria-label="Expand sidebar"
+              className="flex h-7 w-7 items-center justify-center rounded-lg text-slate-400 transition hover:bg-white/10 hover:text-white"
+              onClick={onToggleCollapse}
+              title="Expand sidebar"
+              type="button"
+            >
+              <ChevronRight className="h-4 w-4" />
+            </button>
+          )}
+        </div>
+      ) : (
+        <div className="mb-8 flex items-start justify-between gap-2 px-2">
+          <Link
+            aria-label="Codex Solutions home"
+            className="flex flex-col items-start gap-2"
+            href={employeeView ? "/tasks" : "/"}
+            onClick={closeMenu}
+          >
+            <CompanyLogo className="h-12 w-44" />
+            <span className="text-[11px] font-medium tracking-[0.16em] text-slate-400 uppercase">
+              {employeeView ? "employee workspace" : "admin workspace"}
+            </span>
+          </Link>
+          {onToggleCollapse && pathname === "/suite" && (
+            <button
+              aria-label="Collapse sidebar"
+              className="mt-1 hidden h-7 w-7 shrink-0 items-center justify-center rounded-lg text-slate-400 transition hover:bg-white/10 hover:text-white md:flex"
+              onClick={onToggleCollapse}
+              title="Collapse sidebar"
+              type="button"
+            >
+              <PanelLeftClose className="h-4 w-4" />
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Navigation */}
-      <p className="mb-3 px-3 text-[10px] font-semibold tracking-[0.2em] text-slate-500 uppercase">
-        {employeeView ? "My workspace" : "Workspace"}
-      </p>
-      <nav aria-label={employeeView ? "Employee navigation" : "Main navigation"} className="space-y-1">
+      {!collapsed && (
+        <p className="mb-3 px-3 text-[10px] font-semibold tracking-[0.2em] text-slate-500 uppercase">
+          {employeeView ? "My workspace" : "Workspace"}
+        </p>
+      )}
+      <nav aria-label={employeeView ? "Employee navigation" : "Main navigation"} className={`space-y-1 ${collapsed ? "w-full" : ""}`}>
         {visibleNavigation.map((item) => {
           const active = pathname === item.href;
           return (
             <Link
               aria-current={active ? "page" : undefined}
-              className={`group flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition ${
+              className={`group flex items-center rounded-xl text-sm font-medium transition ${
+                collapsed ? "justify-center px-0 py-2.5" : "gap-3 px-3 py-2.5"
+              } ${
                 active
                   ? "bg-white/10 text-white shadow-sm"
                   : "text-slate-400 hover:bg-white/5 hover:text-slate-100"
@@ -137,41 +199,36 @@ function SidebarContents({ pathname, closeMenu, role, email, fullName, designati
               href={item.href}
               key={item.href}
               onClick={closeMenu}
+              title={collapsed ? item.label : undefined}
             >
               <span className={active ? "text-indigo-300" : "text-slate-500 group-hover:text-slate-300"}>
                 <NavIcon name={item.icon} />
               </span>
-              {item.label}
-              {active && <span className="ml-auto h-1.5 w-1.5 rounded-full bg-indigo-300" />}
+              {!collapsed && (
+                <>
+                  <span>{item.label}</span>
+                  {item.badge ? (
+                    <span
+                      className={`ml-auto inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-semibold tracking-wide ${
+                        active
+                          ? "border-indigo-300/40 bg-indigo-400/25 text-indigo-100"
+                          : "border-indigo-400/25 bg-indigo-500/15 text-indigo-200 group-hover:border-indigo-400/40"
+                      }`}
+                    >
+                      {item.badge}
+                    </span>
+                  ) : (
+                    active && <span className="ml-auto h-1.5 w-1.5 rounded-full bg-indigo-300" />
+                  )}
+                </>
+              )}
             </Link>
           );
         })}
       </nav>
 
-      {/* AI Tools */}
-      <div className="mt-4 pt-3 border-t border-white/10">
-        <p className="mb-2 px-3 text-[10px] font-semibold tracking-[0.2em] text-indigo-400 uppercase">
-          AI Tools
-        </p>
-        <a
-          aria-label="AI Business Leads Scraper"
-          className="group flex items-center justify-between rounded-xl border border-indigo-400/25 bg-gradient-to-r from-indigo-500/15 via-purple-500/15 to-indigo-500/10 px-3 py-2.5 text-xs font-semibold text-indigo-200 shadow-sm transition hover:border-indigo-400/50 hover:from-indigo-500/25 hover:to-purple-500/20 hover:text-white"
-          href="https://aibusinessleads.codexsolutions.pro/"
-          rel="noopener noreferrer"
-          target="_blank"
-        >
-          <div className="flex items-center gap-2.5">
-            <span className="flex h-6 w-6 items-center justify-center rounded-lg bg-indigo-500/25 text-indigo-300 transition group-hover:bg-indigo-500/40 group-hover:text-indigo-100">
-              <Sparkles className="h-3.5 w-3.5" />
-            </span>
-            <span>AI Business Leads</span>
-          </div>
-          <ExternalLink className="h-3.5 w-3.5 text-indigo-300/60 transition group-hover:translate-x-0.5 group-hover:text-white" />
-        </a>
-      </div>
-
       {/* Sleek Side Card for Desktop Tracker (Vanishes once installed or dismissed) */}
-      {!installed && (
+      {!installed && !collapsed && (
         <div className="my-3 rounded-2xl border border-indigo-400/20 bg-gradient-to-br from-indigo-500/10 to-indigo-500/5 p-3.5 shadow-sm">
           <div className="flex items-start justify-between gap-2">
             <div className="flex items-center gap-2">
@@ -214,44 +271,64 @@ function SidebarContents({ pathname, closeMenu, role, email, fullName, designati
       )}
 
       {/* Docked to the very bottom */}
-      <div className="mt-auto space-y-4 pt-4">
+      <div className={`mt-auto pt-4 ${collapsed ? "flex w-full flex-col items-center gap-2 border-t border-white/10" : "space-y-4"}`}>
         {/* User Profile & Logout at Bottom */}
-        <div className="flex items-center gap-3 border-t border-white/10 px-2 pt-3">
-          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-indigo-400/20 text-xs font-semibold text-indigo-200">
-            {employeeView ? "EM" : "AD"}
+        {collapsed ? (
+          <>
+            <div
+              className="flex h-9 w-9 items-center justify-center rounded-full bg-indigo-400/20 text-xs font-semibold text-indigo-200"
+              title={`${fullName}${designation ? ` · ${designation}` : ""}`}
+            >
+              {employeeView ? "EM" : "AD"}
+            </div>
+            <button
+              aria-label="Sign out"
+              className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 transition hover:bg-white/10 hover:text-white"
+              onClick={() => onLogout()}
+              title="Sign out"
+              type="button"
+            >
+              <LogOut aria-hidden="true" className="h-4 w-4" />
+            </button>
+          </>
+        ) : (
+          <div className="flex items-center gap-3 border-t border-white/10 px-2 pt-3">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-indigo-400/20 text-xs font-semibold text-indigo-200">
+              {employeeView ? "EM" : "AD"}
+            </div>
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-xs font-semibold text-slate-100">{fullName}</p>
+              {designation ? (
+                <p className="truncate text-[11px] font-medium text-indigo-300">{designation}</p>
+              ) : (
+                <p className="truncate text-[11px] text-slate-400">{email}</p>
+              )}
+            </div>
+            <a
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-400 transition hover:bg-white/10 hover:text-white"
+              download="EmployeeTracker-Setup.exe"
+              href={DEFAULT_DOWNLOAD_URL}
+              title="Download desktop tracker (.exe)"
+            >
+              <Laptop aria-hidden="true" className="h-4 w-4" />
+            </a>
+            <button
+              aria-label="Sign out"
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-400 transition hover:bg-white/10 hover:text-white"
+              onClick={() => onLogout()}
+              title="Sign out"
+              type="button"
+            >
+              <LogOut aria-hidden="true" className="h-4 w-4" />
+            </button>
           </div>
-          <div className="min-w-0 flex-1">
-            <p className="truncate text-xs font-semibold text-slate-100">{fullName}</p>
-            {designation ? (
-              <p className="truncate text-[11px] font-medium text-indigo-300">{designation}</p>
-            ) : (
-              <p className="truncate text-[11px] text-slate-400">{email}</p>
-            )}
-          </div>
-          <a
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-400 transition hover:bg-white/10 hover:text-white"
-            download="EmployeeTracker-Setup.exe"
-            href={DEFAULT_DOWNLOAD_URL}
-            title="Download desktop tracker (.exe)"
-          >
-            <Laptop aria-hidden="true" className="h-4 w-4" />
-          </a>
-          <button
-            aria-label="Sign out"
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-400 transition hover:bg-white/10 hover:text-white"
-            onClick={() => onLogout()}
-            title="Sign out"
-            type="button"
-          >
-            <LogOut aria-hidden="true" className="h-4 w-4" />
-          </button>
-        </div>
+        )}
       </div>
     </div>
   );
 }
 
-export default function Sidebar({ role, email, fullName, designation, onLogout }) {
+export default function Sidebar({ role, email, fullName, designation, onLogout, collapsed = false, onToggleCollapse }) {
   const pathname = usePathname();
   const employeeView = role === "employee";
   const [menuOpen, setMenuOpen] = useState(false);
@@ -279,13 +356,15 @@ export default function Sidebar({ role, email, fullName, designation, onLogout }
       </div>
 
       {/* Desktop Persistent Sidebar */}
-      <aside className="fixed inset-y-0 left-0 z-40 hidden w-64 bg-[#031d30] md:block">
+      <aside className={`fixed inset-y-0 left-0 z-40 hidden bg-[#031d30] transition-all duration-200 md:block ${collapsed ? "w-20" : "w-64"}`}>
         <SidebarContents
           closeMenu={closeMenu}
+          collapsed={collapsed}
           designation={designation}
           email={email}
           fullName={fullName}
           onLogout={onLogout}
+          onToggleCollapse={onToggleCollapse}
           pathname={pathname}
           role={role}
         />
