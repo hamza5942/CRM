@@ -17,6 +17,7 @@ function serializeEmployee(user) {
     email: user.email,
     role: user.role,
     designation: user.designation || '',
+    biometricId: user.biometricId ?? null,
     isActive: user.isActive !== false,
     createdAt: user.createdAt,
     updatedAt: user.updatedAt,
@@ -62,14 +63,14 @@ router.get('/users', authMiddleware, isAdmin, async (req, res) => {
   if (req.query.includeInactive !== 'true') filter.isActive = { $ne: false };
 
   const users = await User.find(filter)
-    .select('_id fullName email role designation isActive createdAt updatedAt')
+    .select('_id fullName email role designation biometricId isActive createdAt updatedAt')
     .sort({ fullName: 1 })
     .lean();
   return res.json({ users: users.map(serializeEmployee) });
 });
 
 router.post('/register', authMiddleware, isAdmin, async (req, res) => {
-  const { fullName, email, password, role = 'employee', designation = '' } = req.body || {};
+  const { fullName, email, password, role = 'employee', designation = '', biometricId } = req.body || {};
   if (
     typeof fullName !== 'string' ||
     !fullName.trim() ||
@@ -97,6 +98,7 @@ router.post('/register', authMiddleware, isAdmin, async (req, res) => {
       password: await bcrypt.hash(password, 12),
       role,
       designation: typeof designation === 'string' ? designation.trim() : '',
+      biometricId: biometricId !== undefined && biometricId !== '' && biometricId !== null ? Number(biometricId) : undefined,
     });
   } catch (error) {
     if (error.code === 11000) {
@@ -178,6 +180,11 @@ router.patch('/users/:id', authMiddleware, isAdmin, async (req, res) => {
     }
     updates.isActive = body.isActive;
   }
+  if (Object.prototype.hasOwnProperty.call(body, 'biometricId')) {
+    updates.biometricId = body.biometricId === '' || body.biometricId === null || body.biometricId === undefined
+      ? null
+      : Number(body.biometricId);
+  }
   if (Object.keys(updates).length === 0) {
     return res.status(400).json({ error: 'Provide employee details or an account status to update.' });
   }
@@ -187,7 +194,7 @@ router.patch('/users/:id', authMiddleware, isAdmin, async (req, res) => {
       { _id: req.params.id, role: 'employee' },
       { $set: updates },
       { new: true, runValidators: true }
-    ).select('_id fullName email role designation isActive createdAt updatedAt');
+    ).select('_id fullName email role designation biometricId isActive createdAt updatedAt');
     if (!user) return res.status(404).json({ error: 'Employee account not found.' });
     publishWorkspaceChange(req, 'employees');
     return res.json({ user: serializeEmployee(user) });

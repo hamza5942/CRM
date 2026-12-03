@@ -8,7 +8,7 @@ import { useAuth } from "../../components/AuthContext";
 
 const inputClassName = "h-11 w-full rounded-xl border border-slate-200 bg-white px-3.5 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 hover:border-slate-300 focus:border-indigo-400 focus:ring-4 focus:ring-indigo-50";
 
-const emptyCreateForm = { fullName: "", email: "", designation: "", password: "", confirmPassword: "" };
+const emptyCreateForm = { fullName: "", email: "", designation: "", biometricId: "", password: "", confirmPassword: "" };
 
 function normalizeEmployee(user) {
   const id = user?.id ?? user?._id;
@@ -82,6 +82,7 @@ export default function EmployeesPage() {
           fullName: createForm.fullName.trim(),
           email: createForm.email.trim().toLowerCase(),
           designation: createForm.designation.trim(),
+          biometricId: createForm.biometricId ? Number(createForm.biometricId) : undefined,
           password: createForm.password,
           role: "employee",
         }),
@@ -109,6 +110,7 @@ export default function EmployeesPage() {
       fullName: employee.fullName,
       email: employee.email,
       designation: employee.designation || "",
+      biometricId: employee.biometricId !== null && employee.biometricId !== undefined ? String(employee.biometricId) : "",
       password: "",
     });
   };
@@ -121,6 +123,7 @@ export default function EmployeesPage() {
       fullName: editForm.fullName.trim(),
       email: editForm.email.trim().toLowerCase(),
       designation: editForm.designation.trim(),
+      biometricId: editForm.biometricId === "" ? null : Number(editForm.biometricId),
     };
     if (editForm.password) updates.password = editForm.password;
 
@@ -235,6 +238,7 @@ export default function EmployeesPage() {
             <label className="text-sm font-medium text-slate-700" htmlFor="employee-name">Full name<input autoComplete="name" className={`${inputClassName} mt-2`} id="employee-name" onChange={(event) => setCreateForm({ ...createForm, fullName: event.target.value })} placeholder="Employee name" required value={createForm.fullName} /></label>
             <label className="text-sm font-medium text-slate-700" htmlFor="employee-email">Work email<input autoComplete="email" className={`${inputClassName} mt-2`} id="employee-email" onChange={(event) => setCreateForm({ ...createForm, email: event.target.value })} placeholder="employee@company.com" required type="email" value={createForm.email} /></label>
             <label className="text-sm font-medium text-slate-700 sm:col-span-2" htmlFor="employee-designation">Designation / Role<input className={`${inputClassName} mt-2`} id="employee-designation" onChange={(event) => setCreateForm({ ...createForm, designation: event.target.value })} placeholder="e.g. Senior Frontend Developer, QA Engineer, Sales Lead" value={createForm.designation} /></label>
+            <label className="text-sm font-medium text-slate-700 sm:col-span-2" htmlFor="employee-biometric-id">ZKTeco K50 Machine User ID (Optional)<input className={`${inputClassName} mt-2`} id="employee-biometric-id" min="1" onChange={(event) => setCreateForm({ ...createForm, biometricId: event.target.value })} placeholder="e.g. 1, 2, 101 (Enrollment ID on K50 machine)" type="number" value={createForm.biometricId} /><span className="mt-1 block text-xs font-normal text-slate-400">Match this with the User ID enrolled on your physical K50 biometric terminal.</span></label>
             <label className="text-sm font-medium text-slate-700" htmlFor="employee-password">Initial password<input autoComplete="new-password" className={`${inputClassName} mt-2`} id="employee-password" minLength={8} onChange={(event) => setCreateForm({ ...createForm, password: event.target.value })} required type="password" value={createForm.password} /><span className="mt-1 block text-xs font-normal text-slate-400">At least 8 characters.</span></label>
             <label className="text-sm font-medium text-slate-700" htmlFor="employee-password-confirm">Confirm password<input autoComplete="new-password" className={`${inputClassName} mt-2`} id="employee-password-confirm" minLength={8} onChange={(event) => setCreateForm({ ...createForm, confirmPassword: event.target.value })} required type="password" value={createForm.confirmPassword} /></label>
             <button className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 text-sm font-semibold text-white shadow-sm transition hover:bg-indigo-700 disabled:cursor-wait disabled:opacity-70 sm:col-span-2 sm:w-fit" disabled={pending} type="submit"><UserPlus aria-hidden="true" className="h-4 w-4" />{pending ? "Creating account…" : "Create employee account"}</button>
@@ -264,6 +268,11 @@ export default function EmployeesPage() {
                         {employee.designation && (
                           <span className="inline-flex items-center rounded-md border border-indigo-100 bg-indigo-50/80 px-2 py-0.5 text-[11px] font-medium text-indigo-700">
                             {employee.designation}
+                          </span>
+                        )}
+                        {employee.biometricId !== null && employee.biometricId !== undefined && (
+                          <span className="inline-flex items-center rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-800">
+                            K50 ID: #{employee.biometricId}
                           </span>
                         )}
                       </div>
@@ -296,6 +305,7 @@ export default function EmployeesPage() {
               <label className="block text-sm font-medium text-slate-700" htmlFor="edit-employee-name">Full name<input className={`${inputClassName} mt-2`} id="edit-employee-name" onChange={(event) => setEditForm({ ...editForm, fullName: event.target.value })} required value={editForm.fullName} /></label>
               <label className="block text-sm font-medium text-slate-700" htmlFor="edit-employee-email">Email<input className={`${inputClassName} mt-2`} id="edit-employee-email" onChange={(event) => setEditForm({ ...editForm, email: event.target.value })} required type="email" value={editForm.email} /></label>
               <label className="block text-sm font-medium text-slate-700" htmlFor="edit-employee-designation">Designation / Role<input className={`${inputClassName} mt-2`} id="edit-employee-designation" onChange={(event) => setEditForm({ ...editForm, designation: event.target.value })} placeholder="e.g. Senior Frontend Developer, QA Engineer" value={editForm.designation} /></label>
+              <label className="block text-sm font-medium text-slate-700" htmlFor="edit-employee-biometric-id">ZKTeco K50 Machine User ID<input className={`${inputClassName} mt-2`} id="edit-employee-biometric-id" min="1" onChange={(event) => setEditForm({ ...editForm, biometricId: event.target.value })} placeholder="e.g. 1, 2, 101 (Leave blank to unlink)" type="number" value={editForm.biometricId} /><span className="mt-1 block text-xs font-normal text-slate-400">Enrolled User ID on the K50 biometric device.</span></label>
               <label className="block text-sm font-medium text-slate-700" htmlFor="edit-employee-password">Reset password<input autoComplete="new-password" className={`${inputClassName} mt-2`} id="edit-employee-password" minLength={8} onChange={(event) => setEditForm({ ...editForm, password: event.target.value })} placeholder="Leave blank to keep current password" type="password" value={editForm.password} /></label>
               <div className="flex justify-end gap-2 pt-2">
                 <button className="h-10 rounded-xl border border-slate-200 px-4 text-sm font-medium text-slate-700 hover:bg-slate-50" onClick={() => setEditingEmployee(null)} type="button">Cancel</button>

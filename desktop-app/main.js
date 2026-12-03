@@ -14,6 +14,7 @@ try {
 }
 
 const axios = require('axios');
+const k50Sync = require('./k50Sync');
 const {
   app,
   BrowserWindow,
@@ -768,6 +769,23 @@ app.whenReady().then(() => {
 
   createWindow(!process.argv.includes('--hidden'));
   if (tracking) void sendHeartbeat();
+
+  k50Sync.init({
+    apiBaseUrl: API_BASE_URL,
+    appDataDir: app.getPath('userData'),
+    onStatusChange: (status) => {
+      console.log('[K50 Sync Status]:', status);
+    },
+    onPunch: ({ biometricId, punchTime, serverResult }) => {
+      if (Notification.isSupported()) {
+        new Notification({
+          title: 'ZKTeco K50 Punch',
+          body: serverResult?.message || `Punch synced for User #${biometricId}`,
+          silent: false,
+        }).show();
+      }
+    },
+  });
 });
 
 app.on('open-url', (event, url) => {
@@ -777,6 +795,7 @@ app.on('open-url', (event, url) => {
 
 app.on('activate', createWindow);
 app.on('before-quit', async (event) => {
+  k50Sync.stop();
   if (heartbeatTimer) clearInterval(heartbeatTimer);
   if (syncTimer) clearInterval(syncTimer);
   if (!isCleanedUp && session && tracking) {

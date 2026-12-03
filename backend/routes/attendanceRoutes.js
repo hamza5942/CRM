@@ -691,4 +691,138 @@ router.get('/live', authMiddleware, async (req, res) => {
   return res.json({ employees: live });
 });
 
+/**
+ * Biometric machine (ZKTeco K50) punch endpoint.
+ * Called by the Desktop App K50 bridge when an employee scans their finger.
+ */
+router.post('/biometric-punch', async (req, res) => {
+  try {
+    const { biometricId, punchTime, secretKey } = req.body || {};
+    const expectedSecret = process.env.BIOMETRIC_SYNC_SECRET || 'crm_biometric_sync_secret_2026';
+
+    if (secretKey && secretKey !== expectedSecret) {
+      return res.status(401).json({ error: 'Unauthorized biometric punch request.' });
+    }
+
+    const numericBiometricId = Number.parseInt(biometricId, 10);
+    if (Number.isNaN(numericBiometricId)) {
+      return res.status(400).json({ error: 'A valid numeric biometricId is required.' });
+    }
+
+    const user = await User.findOne({ biometricId: numericBiometricId, isActive: { $ne: false } });
+    if (!user) {
+      return res.status(404).json({
+        error: `No active employee linked to biometric ID ${numericBiometricId}. Assign this ID in the Employees page.`,
+      });
+    }
+
+    const punchDate = punchTime ? new Date(punchTime) : new Date();
+    if (Number.isNaN(punchDate.getTime())) {
+      return res.status(400).json({ error: 'Invalid punchTime format.' });
+    }
+
+    const date = utcDayStart(punchDate);
+
+    // Look for existing attendance record for today
+    let attendance = await Attendance.findOne({ userId: user._id, date });
+    let action = 'clock-in';
+
+    if (!attendance) {
+      // First punch today -> Clock In
+      attendance = await Attendance.create({
+        userId: user._id,
+        checkIn: punchDate,
+        date,
+        lastHeartbeatAt: punchDate,
+        lastHeartbeatSource: 'biometric',
+      });
+
+      await Heartbeat.create({
+        userId: user._id,
+        status: 'active',
+        source: 'biometric',
+        timestamp: punchDate,
+      });
+
+      publishWorkspaceChange(req, 'attendance', {
+        action: 'clock-in',
+        userId: user._id.toString(),
+        attendance,
+        source: 'biometric',
+      });
+    } else {
+      // Record already exists for today
+      // Guard against duplicate scans within 60 seconds
+      const lastActionTime = attendance.checkOut || attendance.checkIn;
+      if (lastActionTime && Math.abs(punchDate.getTime() - new Date(lastActionTime).getTime()) < 60_000) {
+        return res.json({
+          success: true,
+          message: 'Ignored duplicate punch within 60 seconds.',
+          action: 'duplicate-ignored',
+          employee: user.fullName,
+          biometricId: numericBiometricId,
+          attendance,
+        });
+      }
+
+      if (!attendance.checkOut) {
+        // Currently clocked in -> Clock Out
+        action = 'clock-out';
+        const summary = await calculateAttendanceMinutes(user._id, attendance.checkIn, punchDate);
+        attendance.checkOut = punchDate;
+        attendance.totalActiveMinutes = summary.totalActiveMinutes;
+        attendance.totalIdleMinutes = summary.totalIdleMinutes;
+        attendance.autoClockedOut = false;
+        attendance.autoClockedOutReason = null;
+        attendance.lastHeartbeatAt = punchDate;
+        attendance.lastHeartbeatSource = 'biometric';
+        await attendance.save();
+
+        publishWorkspaceChange(req, 'attendance', {
+          action: 'clock-out',
+          userId: user._id.toString(),
+          attendance,
+          source: 'biometric',
+        });
+      } else {
+        // Already clocked out earlier today -> Re-clock In (resume shift)
+        action = 'clock-in';
+        attendance.checkOut = null;
+        attendance.autoClockedOut = false;
+        attendance.autoClockedOutReason = null;
+        attendance.lastHeartbeatAt = punchDate;
+        attendance.lastHeartbeatSource = 'biometric';
+        await attendance.save();
+
+        await Heartbeat.create({
+          userId: user._id,
+          status: 'active',
+          source: 'biometric',
+          timestamp: punchDate,
+        });
+
+        publishWorkspaceChange(req, 'attendance', {
+          action: 'clock-in',
+          userId: user._id.toString(),
+          attendance,
+          source: 'biometric',
+        });
+      }
+    }
+
+    return res.json({
+      success: true,
+      action,
+      employee: user.fullName,
+      biometricId: numericBiometricId,
+      time: punchDate.toISOString(),
+      message: `${user.fullName} successfully clocked ${action === 'clock-in' ? 'IN' : 'OUT'} via K50`,
+      attendance,
+    });
+  } catch (error) {
+    console.error('Biometric punch error:', error);
+    return res.status(500).json({ error: error.message || 'Failed to process biometric punch.' });
+  }
+});
+
 module.exports = router;

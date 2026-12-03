@@ -7,6 +7,7 @@ const userSchema = new mongoose.Schema(
     password: { type: String, required: true },
     role: { type: String, enum: ['admin', 'employee'], default: 'employee' },
     designation: { type: String, trim: true, default: '' },
+    biometricId: { type: Number, unique: true, sparse: true },
     isActive: { type: Boolean, default: true },
   },
   { timestamps: true }

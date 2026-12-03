@@ -18,7 +18,7 @@ export const metadata: Metadata = {
   description: "Operations, sales, and team activity at a glance.",
   icons: {
     icon: [
-      { url: "/favicon.ico" },
+      { url: "/favicon.png" },
       { url: "/icon.png", type: "image/png" },
     ],
     apple: [
