@@ -303,17 +303,7 @@ export default function CrmPage() {
           <p className="mt-2 text-sm text-slate-500">Manage saved leads, domain lifecycles, and their current stages.</p>
         </div>
         <div className="flex flex-wrap items-center gap-3">
-          <a
-            aria-label="AI Business Leads Scraper"
-            className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-indigo-200/90 bg-gradient-to-r from-indigo-50 via-white to-purple-50 px-4 text-sm font-semibold text-indigo-700 shadow-sm transition hover:border-indigo-300 hover:from-indigo-100 hover:to-purple-100 hover:text-indigo-900"
-            href="https://aibusinessleads.codexsolutions.pro/"
-            rel="noopener noreferrer"
-            target="_blank"
-          >
-            <Sparkles aria-hidden="true" className="h-4 w-4 text-indigo-600" />
-            <span>AI Business Leads</span>
-            <ExternalLink aria-hidden="true" className="h-3.5 w-3.5 text-indigo-400" />
-          </a>
+         
           <button
             className="inline-flex h-10 items-center justify-center gap-2 self-start rounded-xl bg-indigo-600 px-4 text-sm font-semibold text-white shadow-sm transition hover:bg-indigo-700 sm:self-auto"
             onClick={() => setFormOpen((open) => !open)}
