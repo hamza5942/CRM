@@ -11,6 +11,7 @@ const SESSION_STORAGE_KEY = "codex.auth.session.v1";
 const LEGACY_SESSION_STORAGE_KEY = "northstar.auth.session";
 const VALID_ROLES = ["admin", "employee"];
 const EMPLOYEE_PATHS = ["/attendance", "/tasks", "/suite"];
+const ADMIN_ONLY_PATHS = ["/reports"];
 
 function isValidSession(value) {
   return (
@@ -104,6 +105,11 @@ export default function AuthShell({ children }) {
       return;
     }
 
+    if (ADMIN_ONLY_PATHS.includes(pathname) && session.role !== "admin") {
+      router.replace("/tasks");
+      return;
+    }
+
     if (pathname === "/") {
       if (session.role === "employee") router.replace("/tasks");
     }
@@ -172,6 +178,10 @@ export default function AuthShell({ children }) {
   }
 
   if (session.role === "employee" && !EMPLOYEE_PATHS.includes(pathname)) {
+    return <div aria-label="Opening your workspace" className="min-h-screen bg-slate-50" role="status" />;
+  }
+
+  if (ADMIN_ONLY_PATHS.includes(pathname) && session.role !== "admin") {
     return <div aria-label="Opening your workspace" className="min-h-screen bg-slate-50" role="status" />;
   }
 

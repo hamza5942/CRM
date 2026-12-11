@@ -8,6 +8,7 @@ const { connectToDatabase } = require('./db');
 const { attachRealtime, isAllowedOrigin } = require('./realtime');
 
 const attendanceRoutes = require('./routes/attendanceRoutes');
+const adminReportsRoutes = require('./routes/adminReportsRoutes');
 const authRoutes = require('./routes/authRoutes');
 const leadRoutes = require('./routes/leadRoutes');
 const leaveRoutes = require('./routes/leaveRoutes');
@@ -55,6 +56,7 @@ app.get('/', (_req, res) => {
 
 app.use('/api/auth', authRoutes);
 app.use('/api/attendance', attendanceRoutes);
+app.use('/api/admin/reports', adminReportsRoutes);
 app.use('/api/leaves', leaveRoutes);
 app.use('/api/tasks', taskRoutes);
 app.use('/api/leads', leadRoutes);

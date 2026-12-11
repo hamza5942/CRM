@@ -18,6 +18,7 @@ const navigation = [
   { label: "Attendance", href: "/attendance", icon: "clock" },
   { label: "Task Sheets", href: "/tasks", icon: "check" },
   { label: "Employees", href: "/employees", icon: "users" },
+  { label: "Reports", href: "/reports", icon: "reports" },
   { label: "Codex Suite", href: "/suite", icon: "suite", badge: "Suite" },
 ];
 
@@ -67,6 +68,12 @@ function NavIcon({ name }) {
         <rect x="13" y="3" width="8" height="8" rx="2" />
         <rect x="3" y="13" width="8" height="8" rx="2" />
         <path d="M17 13v8M13 17h8" />
+      </>
+    ),
+    reports: (
+      <>
+        <path d="M5 3h10l4 4v14H5z" />
+        <path d="M14 3v5h5M8 12h8M8 16h8" />
       </>
     ),
   };

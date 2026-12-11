@@ -9,7 +9,7 @@ const attendanceSchema = new mongoose.Schema(
     totalActiveMinutes: { type: Number, default: 0, min: 0 },
     totalIdleMinutes: { type: Number, default: 0, min: 0 },
     lastHeartbeatAt: { type: Date },
-    lastHeartbeatSource: { type: String, enum: ['desktop', 'web'], default: 'desktop' },
+    lastHeartbeatSource: { type: String, enum: ['desktop', 'web', 'biometric', 'manual'], default: 'desktop' },
     autoClockedOut: { type: Boolean, default: false },
     autoClockedOutReason: { type: String, trim: true },
   },
