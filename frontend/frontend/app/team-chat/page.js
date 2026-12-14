@@ -2,7 +2,6 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  ArrowDown,
   ArrowLeft,
   Check,
   CheckCheck,
@@ -180,6 +179,8 @@ export default function TeamChatPage() {
   const feedRef = useRef(null);
   const composerRef = useRef(null);
   const typingTimer = useRef(null);
+  const outgoingTypingTimer = useRef(null);
+  const isTypingSent = useRef(false);
   const dragDepth = useRef(0);
 
   const refreshConversations = useCallback(async () => {
@@ -235,13 +236,17 @@ export default function TeamChatPage() {
       setTypingName("");
       return;
     }
+    if (event.eventName === "chat:read" && String(event.conversationId) === String(activeConversation?.id)) {
+      if (event.readerEmail !== session?.email?.toLowerCase()) void loadMessages(activeConversation.id);
+      return;
+    }
     if (event.eventName === "chat:new_message") {
       void refreshConversations().catch(() => {});
       if (String(event.conversationId) === String(activeConversation?.id)) {
         void loadMessages(activeConversation.id);
       }
     }
-  }, [activeConversation, loadMessages, refreshConversations]);
+  }, [activeConversation, loadMessages, refreshConversations, session?.email]);
 
   useChatRealtime(token, activeConversation?.id, handleRealtime);
 
@@ -250,7 +255,13 @@ export default function TeamChatPage() {
     if (feed) feed.scrollTop = feed.scrollHeight;
   }, [messages]);
 
-  useEffect(() => () => clearTimeout(typingTimer.current), []);
+  useEffect(() => () => {
+    clearTimeout(typingTimer.current);
+    clearTimeout(outgoingTypingTimer.current);
+    if (isTypingSent.current && activeConversation?.id) {
+      emitChatEvent(token, "chat:stop_typing", { conversationId: activeConversation.id });
+    }
+  }, [activeConversation?.id, token]);
 
   const employeeConversations = useMemo(() => conversations.filter((item) => item.type === "direct"), [conversations]);
   const generalConversation = conversations.find((item) => item.type === "general");
@@ -300,7 +311,8 @@ export default function TeamChatPage() {
       .find(Boolean);
     if (image) {
       event.preventDefault();
-      selectFile(new File([image], `clipboard-image-${Date.now()}.png`, { type: image.type || "image/png" }));
+      const extension = image.type === "image/jpeg" ? "jpg" : image.type.split("/")[1] || "png";
+      selectFile(new File([image], `clipboard-image-${Date.now()}.${extension}`, { type: image.type || "image/png" }));
     }
   };
 
@@ -333,6 +345,8 @@ export default function TeamChatPage() {
       }
       setText("");
       setPendingFile(null);
+      clearTimeout(outgoingTypingTimer.current);
+      isTypingSent.current = false;
       emitChatEvent(token, "chat:stop_typing", { conversationId: activeConversation.id });
       if (composerRef.current) composerRef.current.style.height = "44px";
       await refreshConversations();
@@ -349,9 +363,19 @@ export default function TeamChatPage() {
     event.target.style.height = "44px";
     event.target.style.height = `${Math.min(event.target.scrollHeight, 140)}px`;
     if (value.trim() && activeConversation?.id) {
-      emitChatEvent(token, "chat:typing", { conversationId: activeConversation.id });
+      if (!isTypingSent.current) {
+        emitChatEvent(token, "chat:typing", { conversationId: activeConversation.id });
+        isTypingSent.current = true;
+      }
+      clearTimeout(outgoingTypingTimer.current);
+      outgoingTypingTimer.current = setTimeout(() => {
+        emitChatEvent(token, "chat:stop_typing", { conversationId: activeConversation.id });
+        isTypingSent.current = false;
+      }, 1200);
     } else if (activeConversation?.id) {
+      clearTimeout(outgoingTypingTimer.current);
       emitChatEvent(token, "chat:stop_typing", { conversationId: activeConversation.id });
+      isTypingSent.current = false;
     }
   };
 

@@ -370,8 +370,10 @@ export default function Sidebar({ role, email, fullName, designation, onLogout, 
   useEffect(() => {
     void refreshChatUnread();
   }, [refreshChatUnread]);
-  useWorkspaceUpdates(session?.token, ["chat"], (payload) => {
-    if (payload.eventName === "chat:new_message" || payload.isFallbackPoll) void refreshChatUnread();
+  useWorkspaceUpdates(session?.token, ["chat", "employees"], (payload) => {
+    if (payload.eventName === "chat:new_message" || payload.eventName === "chat:read" || payload.resource === "employees" || payload.isFallbackPoll) {
+      void refreshChatUnread();
+    }
   });
   const closeMenu = () => setMenuOpen(false);
 

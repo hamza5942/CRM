@@ -85,7 +85,7 @@ function getOrCreateSocket(token) {
   globalSocket.on("tasks:updated", forwardEvent("tasks:updated"));
   globalSocket.on("leads:updated", forwardEvent("leads:updated"));
   globalSocket.on("employees:updated", forwardEvent("employees:updated"));
-  ["chat:new_message", "chat:online_users", "chat:typing", "chat:stop_typing"].forEach((eventName) => {
+  ["chat:new_message", "chat:online_users", "chat:typing", "chat:stop_typing", "chat:read"].forEach((eventName) => {
     globalSocket.on(eventName, forwardEvent(eventName));
   });
 
@@ -196,7 +196,7 @@ export function useChatRealtime(token, conversationId, onEvent) {
       return undefined;
     }
 
-    const eventNames = ["chat:new_message", "chat:online_users", "chat:typing", "chat:stop_typing"];
+    const eventNames = ["chat:new_message", "chat:online_users", "chat:typing", "chat:stop_typing", "chat:read"];
     const handlers = new Map();
     for (const eventName of eventNames) {
       const handler = (payload = {}) => onEventRef.current?.({ eventName, ...payload });

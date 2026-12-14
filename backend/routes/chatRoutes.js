@@ -242,12 +242,28 @@ router.get('/messages/:conversationId', async (req, res) => {
   const conversation = await getAccessibleConversation(req.params.conversationId, req.user);
   if (!conversation) return res.status(404).json({ error: 'Conversation not found.' });
 
-  await Message.updateMany(
+  const readUpdate = await Message.updateMany(
     { conversationId: conversation._id, readByEmails: { $ne: normalizeEmail(req.user.email) } },
     { $addToSet: { readByEmails: normalizeEmail(req.user.email) } }
   );
+  const unreadBeforeRead = getUnreadCount(conversation, req.user.email);
   conversation.unreadCounts.set(unreadMapKey(req.user.email), 0);
-  await conversation.save();
+  if (unreadBeforeRead > 0 || readUpdate.modifiedCount > 0) await conversation.save();
+  const io = ioForRequest(req);
+  if (io && (unreadBeforeRead > 0 || readUpdate.modifiedCount > 0)) {
+    const activeParticipants = await User.find({
+      email: { $in: conversation.participantEmails },
+      isActive: { $ne: false },
+      role: { $in: ['admin', 'employee'] },
+    }).select('_id').lean();
+    let emitter = io.to(`chat:${conversation._id}`);
+    if (conversation.type === 'general') emitter = emitter.to('team_chat');
+    for (const participant of activeParticipants) emitter = emitter.to(`user:${participant._id.toString()}`);
+    emitter.emit('chat:read', {
+      conversationId: conversation._id.toString(),
+      readerEmail: normalizeEmail(req.user.email),
+    });
+  }
 
   const messages = await Message.find({ conversationId: conversation._id })
     .sort({ createdAt: -1 })
