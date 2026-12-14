@@ -4,12 +4,15 @@ const cors = require('cors');
 const express = require('express');
 const { createServer } = require('node:http');
 const mongoose = require('mongoose');
+const path = require('node:path');
 const { connectToDatabase } = require('./db');
 const { attachRealtime, isAllowedOrigin } = require('./realtime');
+const { authMiddleware } = require('./middleware/authMiddleware');
 
 const attendanceRoutes = require('./routes/attendanceRoutes');
 const adminReportsRoutes = require('./routes/adminReportsRoutes');
 const authRoutes = require('./routes/authRoutes');
+const chatRoutes = require('./routes/chatRoutes');
 const leadRoutes = require('./routes/leadRoutes');
 const leaveRoutes = require('./routes/leaveRoutes');
 const taskRoutes = require('./routes/taskRoutes');
@@ -37,6 +40,12 @@ app.use(
   })
 );
 app.use(express.json({ limit: '100kb' }));
+app.use(
+  '/uploads/chat',
+  authMiddleware,
+  chatRoutes.authorizeChatUpload,
+  express.static(chatRoutes.chatUploadDirectory, { fallthrough: false, index: false })
+);
 
 function validateEnvironment() {
   if (!process.env.JWT_SECRET || Buffer.byteLength(process.env.JWT_SECRET, 'utf8') < 32) {
@@ -55,6 +64,7 @@ app.get('/', (_req, res) => {
 });
 
 app.use('/api/auth', authRoutes);
+app.use('/api/chat', chatRoutes);
 app.use('/api/attendance', attendanceRoutes);
 app.use('/api/admin/reports', adminReportsRoutes);
 app.use('/api/leaves', leaveRoutes);

@@ -3,10 +3,12 @@
 import Link from "next/link";
 import Image from "next/image";
 import { usePathname } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { ChevronRight, Download, Laptop, LogOut, PanelLeftClose, X } from "lucide-react";
 import CompanyLogo from "./CompanyLogo";
-import { useRealtimeStatus } from "../lib/realtime";
+import { useAuth } from "./AuthContext";
+import { apiRequest } from "../lib/api";
+import { useRealtimeStatus, useWorkspaceUpdates } from "../lib/realtime";
 
 const DEFAULT_DOWNLOAD_URL =
   process.env.NEXT_PUBLIC_TRACKER_DOWNLOAD_URL ||
@@ -18,6 +20,7 @@ const navigation = [
   { label: "Attendance", href: "/attendance", icon: "clock" },
   { label: "Task Sheets", href: "/tasks", icon: "check" },
   { label: "Employees", href: "/employees", icon: "users" },
+  { label: "Team Chat", href: "/team-chat", icon: "chat", unread: true },
   { label: "Reports", href: "/reports", icon: "reports" },
   { label: "Codex Suite", href: "/suite", icon: "suite", badge: "Suite" },
 ];
@@ -62,6 +65,12 @@ function NavIcon({ name }) {
         <path d="M20 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75" />
       </>
     ),
+    chat: (
+      <>
+        <path d="M20 11.5a7.5 7.5 0 0 1-7.5 7.5H7l-3.5 2v-5.2A7.5 7.5 0 1 1 20 11.5Z" />
+        <path d="M8 11h8M8 14h5" />
+      </>
+    ),
     suite: (
       <>
         <rect x="3" y="3" width="8" height="8" rx="2" />
@@ -104,6 +113,7 @@ function SidebarContents({
   onLogout,
   collapsed = false,
   onToggleCollapse,
+  chatUnread = 0,
 }) {
   const employeeView = role === "employee";
   const realtimeStatus = useRealtimeStatus();
@@ -126,7 +136,7 @@ function SidebarContents({
   };
 
   const visibleNavigation = employeeView
-    ? navigation.filter((item) => ["/attendance", "/tasks", "/suite"].includes(item.href))
+    ? navigation.filter((item) => ["/attendance", "/tasks", "/suite", "/team-chat"].includes(item.href))
     : navigation;
 
   const isLive = realtimeStatus === "connected";
@@ -196,7 +206,7 @@ function SidebarContents({
           return (
             <Link
               aria-current={active ? "page" : undefined}
-              className={`group flex items-center rounded-xl text-sm font-medium transition ${
+              className={`group relative flex items-center rounded-xl text-sm font-medium transition ${
                 collapsed ? "justify-center px-0 py-2.5" : "gap-3 px-3 py-2.5"
               } ${
                 active
@@ -214,7 +224,13 @@ function SidebarContents({
               {!collapsed && (
                 <>
                   <span>{item.label}</span>
-                  {item.badge ? (
+                  {item.unread ? (
+                    chatUnread > 0 ? (
+                      <span className="ml-auto inline-flex min-w-5 items-center justify-center rounded-full bg-emerald-500 px-1.5 py-0.5 text-[10px] font-bold text-white">
+                        {chatUnread > 99 ? "99+" : chatUnread}
+                      </span>
+                    ) : active ? <span className="ml-auto h-1.5 w-1.5 rounded-full bg-indigo-300" /> : null
+                  ) : item.badge ? (
                     <span
                       className={`ml-auto inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-semibold tracking-wide ${
                         active
@@ -228,6 +244,9 @@ function SidebarContents({
                     active && <span className="ml-auto h-1.5 w-1.5 rounded-full bg-indigo-300" />
                   )}
                 </>
+              )}
+              {collapsed && item.unread && chatUnread > 0 && (
+                <span className="absolute top-1 right-1 h-2 w-2 rounded-full bg-emerald-400 ring-2 ring-[#031d30]" />
               )}
             </Link>
           );
@@ -337,8 +356,23 @@ function SidebarContents({
 
 export default function Sidebar({ role, email, fullName, designation, onLogout, collapsed = false, onToggleCollapse }) {
   const pathname = usePathname();
+  const { session } = useAuth();
   const employeeView = role === "employee";
   const [menuOpen, setMenuOpen] = useState(false);
+  const [chatUnread, setChatUnread] = useState(0);
+  const refreshChatUnread = useCallback(async () => {
+    if (!session?.token) return;
+    try {
+      const data = await apiRequest("chat/conversations", { token: session.token });
+      setChatUnread(Number(data.unreadCount) || 0);
+    } catch {}
+  }, [session?.token]);
+  useEffect(() => {
+    void refreshChatUnread();
+  }, [refreshChatUnread]);
+  useWorkspaceUpdates(session?.token, ["chat"], (payload) => {
+    if (payload.eventName === "chat:new_message" || payload.isFallbackPoll) void refreshChatUnread();
+  });
   const closeMenu = () => setMenuOpen(false);
 
   return (
@@ -374,6 +408,7 @@ export default function Sidebar({ role, email, fullName, designation, onLogout, 
           onToggleCollapse={onToggleCollapse}
           pathname={pathname}
           role={role}
+          chatUnread={chatUnread}
         />
       </aside>
 
@@ -402,6 +437,7 @@ export default function Sidebar({ role, email, fullName, designation, onLogout, 
           onLogout={onLogout}
           pathname={pathname}
           role={role}
+          chatUnread={chatUnread}
         />
       </aside>
     </>

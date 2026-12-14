@@ -3,6 +3,30 @@ const mongoose = require('mongoose');
 const { Server } = require('socket.io');
 
 const User = require('./models/User');
+const Conversation = require('./models/Conversation');
+
+let activeSocketServer = null;
+const onlineChatSockets = new Map();
+
+function normalizedEmail(email) {
+  return String(email || '').trim().toLowerCase();
+}
+
+function getOnlineChatEmails() {
+  return [...onlineChatSockets.entries()]
+    .filter(([, socketIds]) => socketIds.size > 0)
+    .map(([email]) => email)
+    .sort();
+}
+
+function publishOnlineChatEmails(io = activeSocketServer) {
+  if (io) io.to('team_chat').emit('chat:online_users', { emails: getOnlineChatEmails() });
+}
+
+function disconnectUserSockets(userId) {
+  if (!activeSocketServer || !userId) return;
+  activeSocketServer.in(`user:${String(userId)}`).disconnectSockets(true);
+}
 
 function isAllowedOrigin(origin, allowedOrigins = []) {
   if (!origin) return true;
@@ -49,9 +73,9 @@ function attachRealtime(server, allowedOrigins = []) {
       }
 
       const user = await User.findOne({ _id: payload.sub, isActive: { $ne: false } })
-        .select('_id role fullName email')
+        .select('_id role fullName email isActive')
         .lean();
-      if (!user || !['admin', 'employee'].includes(user.role)) {
+      if (!user || user.isActive === false || !['admin', 'employee'].includes(user.role)) {
         return next(new Error('This account is no longer active.'));
       }
 
@@ -68,17 +92,80 @@ function attachRealtime(server, allowedOrigins = []) {
     }
   });
 
+  activeSocketServer = io;
+
   io.on('connection', (socket) => {
     const user = socket.data.user;
+    const email = normalizedEmail(user?.email);
     if (user?.role === 'admin') {
       socket.join('admins');
     }
     if (user?.id) {
       socket.join(`user:${user.id}`);
     }
+    if (email && user?.id) {
+      socket.join('team_chat');
+      if (!onlineChatSockets.has(email)) onlineChatSockets.set(email, new Set());
+      onlineChatSockets.get(email).add(socket.id);
+      publishOnlineChatEmails(io);
+    }
+
+    socket.use(async ([eventName], next) => {
+      if (!String(eventName || '').startsWith('chat:')) return next();
+      try {
+        const activeUser = await User.findOne({ _id: user.id, isActive: { $ne: false } })
+          .select('_id role fullName email isActive')
+          .lean();
+        if (!activeUser || activeUser.isActive === false || !['admin', 'employee'].includes(activeUser.role)) {
+          socket.disconnect(true);
+          return;
+        }
+        socket.data.user.email = normalizedEmail(activeUser.email);
+        socket.data.user.fullName = activeUser.fullName;
+        return next();
+      } catch (error) {
+        return next(error);
+      }
+    });
+
+    socket.on('chat:join', async ({ conversationId } = {}) => {
+      if (!mongoose.isValidObjectId(conversationId)) return;
+      const currentUser = socket.data.user;
+      const conversation = await Conversation.findById(conversationId).select('type participantEmails').lean();
+      if (!conversation) return;
+      const participant = (conversation.participantEmails || []).includes(normalizedEmail(currentUser.email));
+      const canJoinGeneral = conversation.type === 'general'
+        && ['admin', 'employee'].includes(currentUser.role)
+        && (currentUser.role === 'admin' || participant);
+      if (!canJoinGeneral && !(conversation.type === 'direct' && participant)) return;
+      await socket.join(`chat:${conversationId}`);
+      socket.emit('chat:joined', { conversationId: String(conversationId) });
+    });
+
+    socket.on('chat:leave', ({ conversationId } = {}) => {
+      if (mongoose.isValidObjectId(conversationId)) socket.leave(`chat:${conversationId}`);
+    });
+
+    const publishTyping = (eventName) => async ({ conversationId } = {}) => {
+      if (!mongoose.isValidObjectId(conversationId)) return;
+      const room = `chat:${conversationId}`;
+      if (!socket.rooms.has(room)) return;
+      const user = socket.data.user;
+      socket.to(room).emit(eventName, {
+        conversationId: String(conversationId),
+        senderEmail: normalizedEmail(user.email),
+        senderName: user.fullName,
+      });
+    };
+    socket.on('chat:typing', publishTyping('chat:typing'));
+    socket.on('chat:stop_typing', publishTyping('chat:stop_typing'));
 
     socket.on('disconnect', () => {
-      // Disconnected cleanly
+      if (!email) return;
+      const socketIds = onlineChatSockets.get(email);
+      socketIds?.delete(socket.id);
+      if (socketIds?.size === 0) onlineChatSockets.delete(email);
+      publishOnlineChatEmails(io);
     });
   });
 
@@ -112,4 +199,10 @@ function publishWorkspaceChange(reqOrIo, resource, data = {}) {
   }
 }
 
-module.exports = { attachRealtime, publishWorkspaceChange, isAllowedOrigin };
+module.exports = {
+  attachRealtime,
+  publishWorkspaceChange,
+  isAllowedOrigin,
+  disconnectUserSockets,
+  getOnlineChatEmails,
+};

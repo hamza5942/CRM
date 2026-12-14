@@ -5,7 +5,7 @@ const mongoose = require('mongoose');
 
 const User = require('../models/User');
 const { authMiddleware, isAdmin } = require('../middleware/authMiddleware');
-const { publishWorkspaceChange } = require('../realtime');
+const { publishWorkspaceChange, disconnectUserSockets } = require('../realtime');
 
 const router = express.Router();
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -216,6 +216,7 @@ router.patch('/users/:id', authMiddleware, isAdmin, async (req, res) => {
       { new: true, runValidators: true }
     ).select('_id fullName email role designation biometricId biometricPin isActive createdAt updatedAt');
     if (!user) return res.status(404).json({ error: 'Employee account not found.' });
+    if (updates.isActive === false || updates.email) disconnectUserSockets(user._id);
     publishWorkspaceChange(req, 'employees');
     return res.json({ user: serializeEmployee(user) });
   } catch (error) {
@@ -241,6 +242,7 @@ router.delete('/users/:id', authMiddleware, isAdmin, async (req, res) => {
   ).select('_id fullName email role designation isActive');
   if (!user) return res.status(404).json({ error: 'Employee account not found.' });
 
+  disconnectUserSockets(user._id);
   publishWorkspaceChange(req, 'employees');
   return res.json({
     user: serializeEmployee(user),
@@ -257,6 +259,7 @@ router.delete('/users/:id/permanent', authMiddleware, isAdmin, async (req, res) 
     .select('_id fullName email');
   if (!user) return res.status(404).json({ error: 'Employee account not found.' });
 
+  disconnectUserSockets(user._id);
   publishWorkspaceChange(req, 'employees');
   return res.json({
     user: { id: user._id.toString(), fullName: user.fullName, email: user.email },

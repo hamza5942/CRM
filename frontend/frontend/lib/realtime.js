@@ -85,6 +85,9 @@ function getOrCreateSocket(token) {
   globalSocket.on("tasks:updated", forwardEvent("tasks:updated"));
   globalSocket.on("leads:updated", forwardEvent("leads:updated"));
   globalSocket.on("employees:updated", forwardEvent("employees:updated"));
+  ["chat:new_message", "chat:online_users", "chat:typing", "chat:stop_typing"].forEach((eventName) => {
+    globalSocket.on(eventName, forwardEvent(eventName));
+  });
 
   return globalSocket;
 }
@@ -130,6 +133,11 @@ export function useWorkspaceUpdates(token, resources, onChange, { fallbackInterv
 
     const handlePayload = (payload) => {
       const resource = payload.resource;
+      const isChatEvent = typeof payload.eventName === "string" && payload.eventName.startsWith("chat:");
+      if (isChatEvent && subscribedSet.has("chat")) {
+        if (typeof onChangeRef.current === "function") onChangeRef.current(payload);
+        return;
+      }
       // Match if specific resource is subscribed or if generic workspace changed
       if (subscribedSet.has(resource) || (payload.eventName === "workspace:changed" && subscribedSet.has(resource))) {
         if (typeof onChangeRef.current === "function") {
@@ -169,4 +177,62 @@ export function useWorkspaceUpdates(token, resources, onChange, { fallbackInterv
       }
     };
   }, [resourceKey, token, fallbackIntervalMs]);
+}
+
+export function useChatRealtime(token, conversationId, onEvent) {
+  const onEventRef = useRef(onEvent);
+
+  useEffect(() => {
+    onEventRef.current = onEvent;
+  }, [onEvent]);
+
+  useEffect(() => {
+    if (!token) return undefined;
+
+    connectionCount++;
+    const socket = getOrCreateSocket(token);
+    if (!socket) {
+      connectionCount--;
+      return undefined;
+    }
+
+    const eventNames = ["chat:new_message", "chat:online_users", "chat:typing", "chat:stop_typing"];
+    const handlers = new Map();
+    for (const eventName of eventNames) {
+      const handler = (payload = {}) => onEventRef.current?.({ eventName, ...payload });
+      handlers.set(eventName, handler);
+      socket.on(eventName, handler);
+    }
+
+    const joinConversation = () => {
+      if (conversationId) socket.emit("chat:join", { conversationId });
+    };
+    socket.on("connect", joinConversation);
+    if (socket.connected) joinConversation();
+
+    return () => {
+      socket.off("connect", joinConversation);
+      for (const [eventName, handler] of handlers) socket.off(eventName, handler);
+      if (conversationId && socket.connected) socket.emit("chat:leave", { conversationId });
+      connectionCount--;
+      if (connectionCount <= 0) {
+        connectionCount = 0;
+        setTimeout(() => {
+          if (connectionCount === 0 && globalSocket) {
+            globalSocket.disconnect();
+            globalSocket = null;
+            activeToken = null;
+            setRealtimeStatus("disconnected");
+          }
+        }, 3000);
+      }
+    };
+  }, [conversationId, token]);
+}
+
+export function emitChatEvent(token, eventName, payload = {}) {
+  const socket = getOrCreateSocket(token);
+  if (!socket?.connected) return false;
+  socket.emit(eventName, payload);
+  return true;
 }
