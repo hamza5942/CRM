@@ -733,6 +733,13 @@ app.whenReady().then(() => {
         mainWindow.webContents.send('zk-bridge:status', status);
       }
     },
+    onPunchesSynced: (punches) => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        if (!mainWindow.isVisible()) mainWindow.show();
+        mainWindow.focus();
+        mainWindow.webContents.send('zk-bridge:punches-synced', punches);
+      }
+    },
   });
 
   const startupUrl = process.argv.find((arg) => typeof arg === 'string' && arg.startsWith('crm-tracker://'));

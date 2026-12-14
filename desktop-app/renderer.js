@@ -30,6 +30,34 @@ function renderZkBridge(status = {}) {
   zkSyncButton.classList.toggle('is-syncing', syncing);
 }
 
+function showPunchAlert(punches) {
+  if (!window.Swal || !Array.isArray(punches) || punches.length === 0) return;
+
+  const actionLabel = (action) => action === 'check-in'
+    ? 'Check-in'
+    : action === 'check-out'
+      ? 'Check-out'
+      : 'Punch';
+  const lines = punches.slice(0, 6).map((punch) => {
+    const time = punch.recordTime
+      ? new Date(punch.recordTime).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+      : '';
+    return `${punch.employeeName || 'Employee'} — ${actionLabel(punch.action)}${time ? ` at ${time}` : ''}`;
+  });
+  if (punches.length > lines.length) lines.push(`And ${punches.length - lines.length} more punch(es).`);
+
+  const title = punches.length === 1
+    ? `Fingerprint ${actionLabel(punches[0].action).toLowerCase()} saved`
+    : `${punches.length} fingerprint punches synced`;
+  window.Swal.fire({
+    icon: 'success',
+    title,
+    text: lines.join('\n'),
+    confirmButtonText: 'Got it',
+    allowOutsideClick: true,
+  });
+}
+
 function formatDuration(mins) {
   const m = Math.max(0, Math.floor(mins || 0));
   const h = Math.floor(m / 60);
@@ -148,4 +176,5 @@ zkSyncButton.addEventListener('click', async () => {
 window.tracker.onStateChange(render);
 window.tracker.getState().then(render).catch(showError);
 window.zkBridge.onStatusChange(renderZkBridge);
+window.zkBridge.onPunchesSynced(showPunchAlert);
 window.zkBridge.getStatus().then(renderZkBridge).catch(() => renderZkBridge({ status: 'offline' }));

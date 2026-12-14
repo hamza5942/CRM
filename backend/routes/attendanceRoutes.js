@@ -145,7 +145,7 @@ router.post('/biometric-sync', async (req, res) => {
   const pins = [...new Set(parsedLogs.map((log) => log.pin))];
   const employees = pins.length
     ? await User.find({ biometricPin: { $in: pins }, role: 'employee', isActive: { $ne: false } })
-        .select('_id biometricPin')
+        .select('_id biometricPin fullName')
         .lean()
     : [];
   const employeesByPin = new Map(employees.map((employee) => [employee.biometricPin, employee]));
@@ -159,7 +159,14 @@ router.post('/biometric-sync', async (req, res) => {
       continue;
     }
     const key = `${employee._id.toString()}|${log.dateKey}`;
-    if (!groups.has(key)) groups.set(key, { userId: employee._id, dateKey: log.dateKey, punches: [] });
+    if (!groups.has(key)) {
+      groups.set(key, {
+        userId: employee._id,
+        employeeName: employee.fullName || 'Employee',
+        dateKey: log.dateKey,
+        punches: [],
+      });
+    }
     groups.get(key).punches.push(log.timestamp);
   }
 
@@ -176,6 +183,7 @@ router.post('/biometric-sync', async (req, res) => {
 
   let syncedCount = 0;
   let skippedDuplicates = 0;
+  const syncedPunches = [];
   const duplicateWindowMs = 60 * 1000;
   const minimumShiftMs = 5 * 60 * 1000;
   const officeStartMinutes = parseOfficeStartMinutes();
@@ -234,6 +242,15 @@ router.post('/biometric-sync', async (req, res) => {
     try {
       await attendance.save();
       syncedCount += accepted.length;
+      syncedPunches.push(...accepted.map((punch) => ({
+        employeeName: group.employeeName,
+        action: punch.getTime() === attendance.checkIn.getTime()
+          ? 'check-in'
+          : attendance.checkOut && punch.getTime() === attendance.checkOut.getTime()
+            ? 'check-out'
+            : 'punch',
+        recordTime: punch.toISOString(),
+      })));
       attendanceByKey.set(key, attendance);
       try {
         publishWorkspaceChange(req, 'attendance', {
@@ -262,6 +279,15 @@ router.post('/biometric-sync', async (req, res) => {
       applyPunches(racedRecord, racedPunches);
       await racedRecord.save();
       syncedCount += racedPunches.length;
+      syncedPunches.push(...racedPunches.map((punch) => ({
+        employeeName: group.employeeName,
+        action: punch.getTime() === racedRecord.checkIn.getTime()
+          ? 'check-in'
+          : racedRecord.checkOut && punch.getTime() === racedRecord.checkOut.getTime()
+            ? 'check-out'
+            : 'punch',
+        recordTime: punch.toISOString(),
+      })));
       attendanceByKey.set(key, racedRecord);
       try {
         publishWorkspaceChange(req, 'attendance', {
@@ -274,7 +300,7 @@ router.post('/biometric-sync', async (req, res) => {
     }
   }
 
-  return res.json({ success: true, syncedCount, skippedDuplicates, unmappedPins, invalidLogs });
+  return res.json({ success: true, syncedCount, skippedDuplicates, unmappedPins, invalidLogs, punches: syncedPunches });
 });
 
 /**

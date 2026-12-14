@@ -21,4 +21,9 @@ contextBridge.exposeInMainWorld('zkBridge', {
     ipcRenderer.on('zk-bridge:status', listener);
     return () => ipcRenderer.removeListener('zk-bridge:status', listener);
   },
+  onPunchesSynced(callback) {
+    const listener = (_event, punches) => callback(punches);
+    ipcRenderer.on('zk-bridge:punches-synced', listener);
+    return () => ipcRenderer.removeListener('zk-bridge:punches-synced', listener);
+  },
 });

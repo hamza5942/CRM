@@ -12,6 +12,7 @@ const REQUEST_TIMEOUT_MS = 15_000;
 let userDataDir;
 let stateFile;
 let onStatusChange = () => {};
+let onPunchesSynced = () => {};
 let intervalTimer;
 let initialSyncTimer;
 let activeClient = null;
@@ -231,6 +232,7 @@ async function performSync() {
           filteredLogs.slice(index * SYNC_BATCH_SIZE, (index + 1) * SYNC_BATCH_SIZE))
       : [[]];
     let syncedCount = 0;
+    const syncedPunches = [];
     for (const logs of batches) {
       const response = await axios.post(
         config.syncUrl,
@@ -247,6 +249,23 @@ async function performSync() {
         throw new Error(`CRM biometric sync returned HTTP ${response.status}.`);
       }
       syncedCount += Number(response.data && response.data.syncedCount) || 0;
+      if (Array.isArray(response.data && response.data.punches)) {
+        syncedPunches.push(...response.data.punches);
+      }
+    }
+
+    // On a first install the device may send its entire history. Only alert
+    // for punches recorded recently so old logs do not produce a misleading popup.
+    const recentPunches = syncedPunches.filter((punch) => {
+      const timestamp = Date.parse(punch && punch.recordTime);
+      return Number.isFinite(timestamp) && Date.now() - timestamp <= 10 * 60 * 1000;
+    });
+    if (recentPunches.length) {
+      try {
+        onPunchesSynced(recentPunches);
+      } catch (error) {
+        console.warn('[ZK Bridge] Punch alert listener failed:', error.message);
+      }
     }
 
     const newestTimestamp = normalizedLogs.reduce((latest, log) => {
@@ -308,6 +327,7 @@ function start(options = {}) {
     stateFile = path.join(userDataDir, 'zk-sync-state.json');
   }
   if (typeof options.onStatusChange === 'function') onStatusChange = options.onStatusChange;
+  if (typeof options.onPunchesSynced === 'function') onPunchesSynced = options.onPunchesSynced;
   if (!stateFile && userDataDir) stateFile = path.join(userDataDir, 'zk-sync-state.json');
   restoreState();
   isStopping = false;
