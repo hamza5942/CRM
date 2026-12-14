@@ -27,22 +27,6 @@ const {
   Notification,
 } = require('electron');
 
-// Chromium cache files are disposable. Keep them in a fresh per-user temp directory
-// so stale or ACL-restricted cache folders cannot prevent Electron from starting.
-const chromiumSessionDataPath = path.join(
-  app.getPath('temp'),
-  'CodexSolutions',
-  'EmployeeTracker',
-  'ChromiumSession'
-);
-try {
-  fs.mkdirSync(chromiumSessionDataPath, { recursive: true });
-  app.setPath('sessionData', chromiumSessionDataPath);
-  app.commandLine.appendSwitch('disk-cache-dir', path.join(chromiumSessionDataPath, 'Cache'));
-} catch (error) {
-  console.warn('Unable to configure the writable Chromium cache directory:', error.message);
-}
-
 const HEARTBEAT_INTERVAL_MS = 60_000;
 const SYNC_INTERVAL_MS = 10_000;
 const IDLE_THRESHOLD_SECONDS = Math.max(

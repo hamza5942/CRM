@@ -32,6 +32,7 @@ body {
 
 .zk-bridge {
   display: flex;
+  flex-wrap: wrap;
   flex-basis: 100%;
   align-items: center;
   justify-content: space-between;
@@ -42,6 +43,19 @@ body {
   border: 1px solid #e2e8f0;
   border-radius: 10px;
   background: #fff;
+}
+
+.zk-bridge-error {
+  flex: 1 0 100%;
+  margin-left: 14px;
+  color: #b91c1c;
+  font-size: 10px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.zk-bridge-error[hidden] {
+  display: none;
 }
 
 .zk-bridge-state {

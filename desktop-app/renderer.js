@@ -6,6 +6,7 @@ const trackingButton = document.getElementById('tracking-button');
 const logoutButton = document.getElementById('logout-button');
 const zkBridgeLabel = document.getElementById('zk-bridge-label');
 const zkBridgeDot = document.getElementById('zk-bridge-dot');
+const zkBridgeError = document.getElementById('zk-bridge-error');
 const zkSyncButton = document.getElementById('zk-sync-button');
 const zkSyncSpinner = document.getElementById('zk-sync-spinner');
 
@@ -17,7 +18,11 @@ function renderZkBridge(status = {}) {
     : '';
   zkBridgeLabel.textContent = connected
     ? `ZKTeco (${deviceIp}): Synced${lastSyncTime ? ` · ${lastSyncTime}` : ''}`
-    : `ZKTeco (${deviceIp}): Offline`;
+    : `ZKTeco (${deviceIp}): ${status.status === 'error' ? 'Error' : 'Offline'}`;
+  zkBridgeLabel.title = status.lastError || '';
+  zkBridgeError.textContent = status.lastError || '';
+  zkBridgeError.hidden = !status.lastError;
+  zkSyncButton.title = status.lastError || 'Sync attendance logs from the ZKTeco device.';
   zkBridgeDot.className = `zk-bridge-dot ${connected ? 'connected' : ''}`;
   const syncing = Boolean(status.syncing);
   zkSyncButton.disabled = syncing;

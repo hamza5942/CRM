@@ -2,13 +2,11 @@ const fs = require('node:fs');
 const path = require('node:path');
 const axios = require('axios');
 
-const SDK = require('zk-attendance-sdk');
-const ZKAttendanceClient = SDK.default || SDK.ZKAttendanceClient || SDK;
-
 const DEFAULT_DEVICE_IP = '192.168.1.18';
 const DEFAULT_DEVICE_PORT = 4370;
 const DEFAULT_SYNC_INTERVAL_MS = 60_000;
 const OVERLAP_WINDOW_MS = 24 * 60 * 60 * 1000;
+const SYNC_BATCH_SIZE = 500;
 const REQUEST_TIMEOUT_MS = 15_000;
 
 let userDataDir;
@@ -50,12 +48,16 @@ function resolveConfig() {
   const apiBase = (process.env.API_BASE_URL || 'https://api.codexsolutions.pro/api').trim().replace(/\/+$/, '');
   const defaultSyncUrl = `${apiBase.endsWith('/api') ? apiBase : `${apiBase}/api`}/attendance/biometric-sync`;
   const portCandidate = Number(process.env.ZK_DEVICE_PORT || userConfig.ZK_DEVICE_PORT || DEFAULT_DEVICE_PORT);
+  const commKeyCandidate = Number(process.env.ZK_COMM_KEY ?? userConfig.ZK_COMM_KEY ?? 0);
   const intervalCandidate = Number(process.env.SYNC_INTERVAL_MS || userConfig.SYNC_INTERVAL_MS || DEFAULT_SYNC_INTERVAL_MS);
   return {
     deviceIp: String(process.env.ZK_DEVICE_IP || userConfig.ZK_DEVICE_IP || DEFAULT_DEVICE_IP).trim(),
     devicePort: Number.isInteger(portCandidate) && portCandidate > 0 && portCandidate <= 65535
       ? portCandidate
       : DEFAULT_DEVICE_PORT,
+    commKey: Number.isInteger(commKeyCandidate) && commKeyCandidate >= 0 && commKeyCandidate <= 999999
+      ? commKeyCandidate
+      : 0,
     syncUrl: String(process.env.CRM_SYNC_URL || userConfig.CRM_SYNC_URL || defaultSyncUrl).trim(),
     bridgeSecret: String(process.env.BIOMETRIC_BRIDGE_SECRET || userConfig.BIOMETRIC_BRIDGE_SECRET || ''),
     syncIntervalMs: Number.isInteger(intervalCandidate) && intervalCandidate >= 5_000
@@ -158,8 +160,24 @@ function parseDeviceTimestamp(value) {
   return wallTime - 5 * 60 * 60 * 1000;
 }
 
+function getUnderlyingError(error) {
+  if (!error) return null;
+  if (typeof error.getNormalizedError === 'function') {
+    try {
+      return error.getNormalizedError();
+    } catch (_) {}
+  }
+  return error.err || error.cause || error;
+}
+
+function getErrorMessage(error) {
+  const underlyingError = getUnderlyingError(error);
+  return underlyingError?.message || error?.message || (typeof underlyingError === 'string' ? underlyingError : 'Biometric sync failed.');
+}
+
 function isNetworkUnavailable(error) {
-  const code = error && (error.code || (error.cause && error.cause.code));
+  const underlyingError = getUnderlyingError(error);
+  const code = underlyingError && (underlyingError.code || (underlyingError.cause && underlyingError.cause.code));
   return ['EHOSTUNREACH', 'ETIMEDOUT', 'ECONNREFUSED', 'ENETUNREACH', 'EHOSTDOWN', 'ENOTFOUND', 'EAI_AGAIN', 'ECONNABORTED'].includes(code);
 }
 
@@ -182,37 +200,53 @@ async function performSync() {
     setStatus('offline', 'BIOMETRIC_BRIDGE_SECRET is not configured.');
     return getStatus();
   }
-  if (typeof ZKAttendanceClient !== 'function') {
-    setStatus('error', 'zk-attendance-sdk did not export a ZKAttendanceClient constructor.');
-    return getStatus();
-  }
-
   let client;
   try {
-    client = new ZKAttendanceClient(config.deviceIp, config.devicePort, 10_000, 4_000);
+    const { ZKTecoClient } = await import('@graphland/zkteco');
+    client = new ZKTecoClient({
+      ip: config.deviceIp,
+      port: config.devicePort,
+      timeout: 10_000,
+      udpPort: 4_000,
+      commKey: config.commKey,
+    });
     activeClient = client;
-    await client.createSocket();
+    await client.connect();
 
-    const result = await client.getAttendances();
+    // Some K50 firmware responds to an attendance read with a short ACK when
+    // the log buffer is empty. The SDK waits for a data packet in that case
+    // and eventually reports TIMEOUT_ON_RECEIVING_REQUEST_DATA. Check the
+    // device's record count first so an intentionally cleared log does not
+    // become a sync error.
+    const deviceInfo = await client.getInfo();
+    const result = deviceInfo.logCounts > 0 ? await client.getAttendances() : [];
     const deviceLogs = Array.isArray(result) ? result : Array.isArray(result && result.data) ? result.data : [];
     const normalizedLogs = deviceLogs.map(normalizeLog).filter(Boolean);
     const previousTimestamp = state.lastSyncedTimestamp ? Date.parse(state.lastSyncedTimestamp) : NaN;
     const overlapCutoff = Number.isFinite(previousTimestamp) ? previousTimestamp - OVERLAP_WINDOW_MS : -Infinity;
     const filteredLogs = normalizedLogs.filter((log) => parseDeviceTimestamp(log.recordTime) > overlapCutoff);
 
-    const response = await axios.post(
-      config.syncUrl,
-      { deviceIp: config.deviceIp, logs: filteredLogs },
-      {
-        timeout: REQUEST_TIMEOUT_MS,
-        headers: {
-          'Content-Type': 'application/json',
-          'x-bridge-secret': config.bridgeSecret,
-        },
+    const batches = filteredLogs.length
+      ? Array.from({ length: Math.ceil(filteredLogs.length / SYNC_BATCH_SIZE) }, (_, index) =>
+          filteredLogs.slice(index * SYNC_BATCH_SIZE, (index + 1) * SYNC_BATCH_SIZE))
+      : [[]];
+    let syncedCount = 0;
+    for (const logs of batches) {
+      const response = await axios.post(
+        config.syncUrl,
+        { deviceIp: config.deviceIp, logs },
+        {
+          timeout: REQUEST_TIMEOUT_MS,
+          headers: {
+            'Content-Type': 'application/json',
+            'x-bridge-secret': config.bridgeSecret,
+          },
+        }
+      );
+      if (response.status !== 200) {
+        throw new Error(`CRM biometric sync returned HTTP ${response.status}.`);
       }
-    );
-    if (response.status !== 200) {
-      throw new Error(`CRM biometric sync returned HTTP ${response.status}.`);
+      syncedCount += Number(response.data && response.data.syncedCount) || 0;
     }
 
     const newestTimestamp = normalizedLogs.reduce((latest, log) => {
@@ -221,19 +255,27 @@ async function performSync() {
     }, Number.isFinite(previousTimestamp) ? previousTimestamp : 0);
     state.lastSyncedTimestamp = newestTimestamp ? new Date(newestTimestamp).toISOString() : state.lastSyncedTimestamp;
     state.lastSyncedAt = new Date().toISOString();
-    state.lastSyncedCount = Number(response.data && response.data.syncedCount) || 0;
+    state.lastSyncedCount = syncedCount;
     setStatus('connected', '');
     return getStatus();
   } catch (error) {
+    const detail = getErrorMessage(error);
     if (isNetworkUnavailable(error)) {
-      setStatus('offline', error.message || 'Device or CRM is unreachable.');
+      setStatus('offline', detail || 'Device or CRM is unreachable.');
     } else {
       const httpStatus = error.response && error.response.status;
       const errorMessage = httpStatus
         ? `CRM biometric sync returned HTTP ${httpStatus}.`
-        : error.message || 'Biometric sync failed.';
+        : detail;
       setStatus('error', errorMessage);
     }
+    const underlyingError = getUnderlyingError(error);
+    console.error('[ZK Bridge] Biometric sync failed:', {
+      message: detail,
+      code: underlyingError && underlyingError.code,
+      command: error && error.command,
+      deviceIp: error && error.ip,
+    });
     return getStatus();
   } finally {
     await disconnectClient(client);
@@ -248,7 +290,7 @@ function syncAttendanceLogs() {
   syncPromise = performSync()
     .catch((error) => {
       // Keep timer and IPC callers safe from unexpected SDK errors.
-      setStatus(isNetworkUnavailable(error) ? 'offline' : 'error', error.message || 'Biometric sync failed.');
+      setStatus(isNetworkUnavailable(error) ? 'offline' : 'error', getErrorMessage(error));
       return getStatus();
     })
     .finally(() => {
