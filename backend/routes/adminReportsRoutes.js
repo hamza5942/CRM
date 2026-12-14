@@ -10,6 +10,28 @@ const router = express.Router();
 const MONTH_PATTERN = /^\d{4}-(0[1-9]|1[0-2])$/;
 const START_TIME = process.env.REPORT_WORKDAY_START || '09:00';
 const END_TIME = process.env.REPORT_WORKDAY_END || '17:00';
+const KARACHI_DATE_FORMATTER = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'Asia/Karachi',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+});
+
+function karachiDateKey(value) {
+  const parts = Object.fromEntries(KARACHI_DATE_FORMATTER.formatToParts(new Date(value)).map(({ type, value: part }) => [type, part]));
+  return `${parts.year}-${parts.month}-${parts.day}`;
+}
+
+function safeAttendanceMinutes(checkInValue, checkOutValue, dateKey, now = new Date()) {
+  if (!checkInValue || !dateKey) return 0;
+  const checkIn = new Date(checkInValue);
+  const checkOut = checkOutValue ? new Date(checkOutValue) : new Date(now);
+  if (Number.isNaN(checkIn.getTime()) || Number.isNaN(checkOut.getTime())) return 0;
+  if (karachiDateKey(checkIn) !== dateKey || karachiDateKey(checkOut) !== dateKey) return 0;
+  const diffMs = checkOut.getTime() - checkIn.getTime();
+  if (diffMs < 0 || diffMs > 24 * 60 * 60 * 1000) return 0;
+  return Math.floor(diffMs / 60_000);
+}
 
 function utcDate(year, month, day = 1) {
   return new Date(Date.UTC(year, month - 1, day));
@@ -81,12 +103,11 @@ function buildAttendance(records, leaveDates, dates, startMinutes, endMinutes) {
     const isEarly = Boolean(record.checkOut && utcMinuteOfDay(record.checkOut) < endMinutes);
     if (isLate) lateArrivals += 1;
     if (isEarly) earlyLeaves += 1;
-    const measuredMinutes = Number(record.totalActiveMinutes || 0) + Number(record.totalIdleMinutes || 0);
-    const clockEnd = record.checkOut || (date === new Date().toISOString().slice(0, 10) ? new Date() : null);
-    const clockMinutes = clockEnd
-      ? Math.max(0, Math.round((new Date(clockEnd) - new Date(record.checkIn)) / 60_000))
+    const currentDateKey = karachiDateKey(new Date());
+    const clockEnd = record.checkOut || (date === currentDateKey ? new Date() : null);
+    const workedMinutes = clockEnd
+      ? safeAttendanceMinutes(record.checkIn, record.checkOut || clockEnd, date)
       : 0;
-    const workedMinutes = measuredMinutes || clockMinutes;
     totalMinutes += workedMinutes;
     return {
       date,

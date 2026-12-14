@@ -70,6 +70,40 @@ function startOfStoredDay(dateKey) {
   return new Date(Date.UTC(year, month - 1, day));
 }
 
+function getAttendanceDateKey(record) {
+  return record?.dateKey || (record?.date ? karachiDateKey(new Date(record.date)) : null);
+}
+
+function getSafeAttendanceDuration(checkInValue, checkOutValue, expectedDateKey, now = new Date()) {
+  if (!checkInValue || !expectedDateKey) return null;
+  const checkIn = new Date(checkInValue);
+  const checkOut = checkOutValue ? new Date(checkOutValue) : new Date(now);
+  if (Number.isNaN(checkIn.getTime()) || Number.isNaN(checkOut.getTime())) return null;
+  if (karachiDateKey(checkIn) !== expectedDateKey || karachiDateKey(checkOut) !== expectedDateKey) return null;
+
+  const diffMs = checkOut.getTime() - checkIn.getTime();
+  if (diffMs < 0 || diffMs > 24 * 60 * 60 * 1000) return null;
+  const totalMinutes = Math.floor(diffMs / 60_000);
+  return {
+    diffMs,
+    totalMinutes,
+    totalHours: Number((diffMs / 3_600_000).toFixed(2)),
+  };
+}
+
+function isBiometricAttendance(record) {
+  return record?.lastHeartbeatSource === 'biometric' || Boolean(record?.biometricPunches?.length);
+}
+
+function attendanceDateFilter(dateKey) {
+  return {
+    $or: [
+      { dateKey },
+      { dateKey: { $exists: false }, date: startOfStoredDay(dateKey) },
+    ],
+  };
+}
+
 function parseOfficeStartMinutes() {
   const value = process.env.OFFICE_START_TIME || '09:00';
   const match = /^(\d{2}):(\d{2})$/.exec(value);
@@ -78,6 +112,10 @@ function parseOfficeStartMinutes() {
 }
 
 async function calculateAttendanceMinutes(userId, startTime, endTime = new Date()) {
+  if (karachiDateKey(new Date(startTime)) !== karachiDateKey(new Date(endTime))) {
+    return { totalActiveMinutes: 0, totalIdleMinutes: 0 };
+  }
+
   const totals = await Heartbeat.aggregate([
     {
       $match: {
@@ -172,19 +210,26 @@ router.post('/biometric-sync', async (req, res) => {
 
   const groupValues = [...groups.values()];
   const userIds = [...new Map(groupValues.map((group) => [group.userId.toString(), group.userId])).values()];
-  const dates = [...new Set(groupValues.map((group) => group.dateKey))].map(startOfStoredDay);
+  const dateKeys = [...new Set(groupValues.map((group) => group.dateKey))];
+  const dates = dateKeys.map(startOfStoredDay);
   const existingRecords = userIds.length
-    ? await Attendance.find({ userId: { $in: userIds }, date: { $in: dates } })
+    ? await Attendance.find({
+        userId: { $in: userIds },
+        $or: [
+          { dateKey: { $in: dateKeys } },
+          { dateKey: { $exists: false }, date: { $in: dates } },
+        ],
+      })
     : [];
   const attendanceByKey = new Map(existingRecords.map((record) => [
-    `${record.userId.toString()}|${new Date(record.date).toISOString().slice(0, 10)}`,
+    `${record.userId.toString()}|${getAttendanceDateKey(record)}`,
     record,
   ]));
 
   let syncedCount = 0;
   let skippedDuplicates = 0;
   const syncedPunches = [];
-  const duplicateWindowMs = 60 * 1000;
+  const duplicateWindowMs = 2 * 60 * 1000;
   const minimumShiftMs = 5 * 60 * 1000;
   const officeStartMinutes = parseOfficeStartMinutes();
 
@@ -193,11 +238,9 @@ router.post('/biometric-sync', async (req, res) => {
     const key = `${group.userId.toString()}|${group.dateKey}`;
     let attendance = attendanceByKey.get(key) || null;
     const knownPunches = attendance
-      ? [
-          ...(attendance.biometricPunches || []).map((time) => new Date(time)),
-          ...(attendance.checkIn ? [new Date(attendance.checkIn)] : []),
-          ...(attendance.checkOut ? [new Date(attendance.checkOut)] : []),
-        ]
+      ? (attendance.biometricPunches || [])
+          .map((time) => new Date(time))
+          .filter((time) => !Number.isNaN(time.getTime()) && karachiDateKey(time) === group.dateKey)
       : [];
     const accepted = [];
 
@@ -212,24 +255,32 @@ router.post('/biometric-sync', async (req, res) => {
       const allBiometricPunches = [
         ...(record.biometricPunches || []).map((time) => new Date(time)),
         ...acceptedPunches,
-      ];
-      const existingCheckIn = record.checkIn ? new Date(record.checkIn) : null;
-      const checkIn = [existingCheckIn, ...allBiometricPunches]
-        .filter(Boolean)
-        .reduce((earliest, time) => !earliest || time < earliest ? time : earliest, null);
-      const existingCheckOut = record.checkOut ? new Date(record.checkOut) : null;
-      const checkOut = [...allBiometricPunches, existingCheckOut]
-        .filter((time) => time && time.getTime() - checkIn.getTime() >= minimumShiftMs)
-        .reduce((latest, time) => !latest || time > latest ? time : latest, null);
+      ]
+        .filter((time) => !Number.isNaN(time.getTime()) && karachiDateKey(time) === group.dateKey)
+        .sort((left, right) => left.getTime() - right.getTime())
+        .reduce((uniquePunches, punch) => {
+          const previous = uniquePunches[uniquePunches.length - 1];
+          if (!previous || punch.getTime() - previous.getTime() >= duplicateWindowMs) uniquePunches.push(punch);
+          return uniquePunches;
+        }, []);
+      const checkIn = allBiometricPunches[0] || null;
+      const checkOut = checkIn
+        ? allBiometricPunches
+            .filter((time) => time.getTime() - checkIn.getTime() >= minimumShiftMs)
+            .reduce((latest, time) => !latest || time > latest ? time : latest, null)
+        : null;
+      const duration = checkOut ? getSafeAttendanceDuration(checkIn, checkOut, group.dateKey) : null;
       record.userId = group.userId;
       record.date = startOfStoredDay(group.dateKey);
+      record.dateKey = group.dateKey;
       record.checkIn = checkIn;
       record.checkOut = checkOut;
       record.biometricPunches = allBiometricPunches;
-      record.totalHours = checkOut
-        ? Math.round(((checkOut.getTime() - checkIn.getTime()) / 3_600_000) * 100) / 100
-        : 0;
-      record.attendanceStatus = karachiMinuteOfDay(checkIn) > officeStartMinutes ? 'Late' : 'Present';
+      record.totalMinutes = duration?.totalMinutes || 0;
+      record.totalActiveMinutes = duration?.totalMinutes || 0;
+      record.totalIdleMinutes = 0;
+      record.totalHours = duration?.totalHours || 0;
+      record.attendanceStatus = checkIn && karachiMinuteOfDay(checkIn) > officeStartMinutes ? 'Late' : 'Present';
       record.lastHeartbeatAt = allBiometricPunches.reduce((latest, time) => !latest || time > latest ? time : latest, null);
       record.lastHeartbeatSource = 'biometric';
       record.autoClockedOut = false;
@@ -263,14 +314,18 @@ router.post('/biometric-sync', async (req, res) => {
     } catch (error) {
       if (error.code !== 11000) throw error;
       // Another bridge request created this employee/day concurrently; reload and merge idempotently.
-      const racedRecord = await Attendance.findOne({ userId: group.userId, date: startOfStoredDay(group.dateKey) });
+      const racedRecord = await Attendance.findOne({
+        userId: group.userId,
+        $or: [
+          { dateKey: group.dateKey },
+          { dateKey: { $exists: false }, date: startOfStoredDay(group.dateKey) },
+        ],
+      });
       if (!racedRecord) throw error;
       const racedPunches = accepted.filter((punch) => {
         const known = [
           ...(racedRecord.biometricPunches || []).map((time) => new Date(time)),
-          ...(racedRecord.checkIn ? [new Date(racedRecord.checkIn)] : []),
-          ...(racedRecord.checkOut ? [new Date(racedRecord.checkOut)] : []),
-        ];
+        ].filter((time) => !Number.isNaN(time.getTime()) && karachiDateKey(time) === group.dateKey);
         const duplicate = known.some((time) => Math.abs(time.getTime() - punch.getTime()) < duplicateWindowMs);
         if (duplicate) skippedDuplicates += 1;
         return !duplicate;
@@ -315,7 +370,7 @@ router.post('/biometric-sync', async (req, res) => {
 async function autoCloseStaleAttendance(targetUserId = null, req = null) {
   try {
     const now = new Date();
-    const todayStart = utcDayStart(now);
+    const todayKey = karachiDateKey(now);
 
     const filter = {
       checkIn: { $ne: null },
@@ -345,7 +400,7 @@ async function autoCloseStaleAttendance(targetUserId = null, req = null) {
         : new Date(record.checkIn);
 
       const msSinceActivity = now.getTime() - lastActivityTime.getTime();
-      const isPastDay = new Date(record.date).getTime() < todayStart.getTime();
+      const isPastDay = getAttendanceDateKey(record) !== todayKey;
       const isStale = msSinceActivity >= AUTO_CLOCKOUT_MS;
 
       if (isStale || isPastDay) {
@@ -359,6 +414,8 @@ async function autoCloseStaleAttendance(targetUserId = null, req = null) {
               checkOut,
               totalActiveMinutes: summary.totalActiveMinutes,
               totalIdleMinutes: summary.totalIdleMinutes,
+              totalMinutes: getSafeAttendanceDuration(record.checkIn, checkOut, getAttendanceDateKey(record))?.totalMinutes || 0,
+              totalHours: getSafeAttendanceDuration(record.checkIn, checkOut, getAttendanceDateKey(record))?.totalHours || 0,
               autoClockedOut: true,
               autoClockedOutReason: isPastDay ? 'day_ended' : 'inactivity_timeout',
             },
@@ -602,15 +659,23 @@ router.post('/heartbeat', authMiddleware, isEmployee, async (req, res) => {
 router.get('/today', authMiddleware, async (req, res) => {
   await autoCloseStaleAttendance(req.user.id, req);
 
+  const dateKey = karachiDateKey(new Date());
+
   const attendance = await Attendance.findOne({
     userId: req.user.id,
-    date: utcDayStart(),
+    ...attendanceDateFilter(dateKey),
   }).lean();
 
-  if (attendance && attendance.checkIn && !attendance.checkOut) {
-    const summary = await calculateAttendanceMinutes(req.user.id, attendance.checkIn, new Date());
-    attendance.totalActiveMinutes = summary.totalActiveMinutes;
-    attendance.totalIdleMinutes = summary.totalIdleMinutes;
+  if (attendance?.checkIn) {
+    const duration = getSafeAttendanceDuration(
+      attendance.checkIn,
+      attendance.checkOut || null,
+      getAttendanceDateKey(attendance)
+    );
+    attendance.totalMinutes = duration?.totalMinutes || 0;
+    attendance.totalHours = duration?.totalHours || 0;
+    attendance.totalActiveMinutes = duration?.totalMinutes || 0;
+    if (!attendance.checkOut) attendance.totalIdleMinutes = 0;
   }
 
   return res.json({ attendance });
@@ -655,15 +720,19 @@ router.get('/history', authMiddleware, async (req, res) => {
     Attendance.countDocuments(filter),
   ]);
 
-  const todayStart = utcDayStart();
+  const todayKey = karachiDateKey(new Date());
   const cutoff = new Date(Date.now() - HEARTBEAT_TIMEOUT_MS);
 
   // If today's attendance is ongoing, calculate live active/idle minutes
   const formattedRecords = await Promise.all(
     records.map(async (record) => {
-      const isToday = new Date(record.date).getTime() === todayStart.getTime();
-      let activeMinutes = record.totalActiveMinutes || 0;
-      let idleMinutes = record.totalIdleMinutes || 0;
+      const recordDateKey = getAttendanceDateKey(record);
+      const isToday = recordDateKey === todayKey;
+      const duration = record.checkIn
+        ? getSafeAttendanceDuration(record.checkIn, record.checkOut || null, recordDateKey)
+        : null;
+      let activeMinutes = duration?.totalMinutes || 0;
+      let idleMinutes = record.checkOut ? record.totalIdleMinutes || 0 : 0;
       let status = record.checkOut ? 'completed' : record.checkIn ? 'in_progress' : 'absent';
 
       if (isToday && !record.checkOut && record.checkIn) {
@@ -677,9 +746,6 @@ router.get('/history', authMiddleware, async (req, res) => {
         const isFresh = latestHeartbeat && latestHeartbeat.timestamp >= cutoff;
         status = isFresh ? latestHeartbeat.status : 'in_progress';
 
-        const summary = await calculateAttendanceMinutes(targetUserId, record.checkIn, new Date());
-        activeMinutes = summary.totalActiveMinutes;
-        idleMinutes = summary.totalIdleMinutes;
       }
 
       return {
@@ -689,7 +755,7 @@ router.get('/history', authMiddleware, async (req, res) => {
         checkOut: record.checkOut || null,
         activeMinutes,
         idleMinutes,
-        totalMinutes: activeMinutes + idleMinutes,
+        totalMinutes: duration?.totalMinutes || 0,
         status,
         autoClockedOut: Boolean(record.autoClockedOut),
         autoClockedOutReason: record.autoClockedOutReason || null,
@@ -699,10 +765,16 @@ router.get('/history', authMiddleware, async (req, res) => {
 
   // Aggregate overview statistics for this employee
   const allUserRecords = await Attendance.find({ userId: targetUserId })
-    .select('totalActiveMinutes totalIdleMinutes checkIn checkOut')
+    .select('date dateKey totalMinutes totalActiveMinutes totalIdleMinutes checkIn checkOut')
     .lean();
 
-  const totalActiveMinutes = allUserRecords.reduce((sum, r) => sum + (r.totalActiveMinutes || 0), 0);
+  const totalActiveMinutes = allUserRecords.reduce((sum, record) => {
+    const dateKey = getAttendanceDateKey(record);
+    const duration = record.checkIn
+      ? getSafeAttendanceDuration(record.checkIn, record.checkOut || null, dateKey)
+      : null;
+    return sum + (duration?.totalMinutes || 0);
+  }, 0);
   const totalIdleMinutes = allUserRecords.reduce((sum, r) => sum + (r.totalIdleMinutes || 0), 0);
   const completedDays = allUserRecords.filter((r) => r.checkIn && r.checkOut).length;
 
@@ -730,13 +802,17 @@ router.get('/history', authMiddleware, async (req, res) => {
  * - Employee: securely lists ONLY their own attendance for that date.
  */
 router.get('/daily', authMiddleware, async (req, res) => {
-  let date = utcDayStart();
+  let dateKey = karachiDateKey(new Date());
   if (req.query.date) {
-    const parsed = new Date(req.query.date);
-    if (!isNaN(parsed.getTime())) {
-      date = utcDayStart(parsed);
+    const requestedDate = String(req.query.date).trim();
+    const parsed = new Date(requestedDate);
+    if (!Number.isNaN(parsed.getTime())) {
+      dateKey = /^\d{4}-\d{2}-\d{2}$/.test(requestedDate)
+        ? requestedDate
+        : karachiDateKey(parsed);
     }
   }
+  const date = startOfStoredDay(dateKey);
 
   if (req.user.role === 'employee') {
     await autoCloseStaleAttendance(req.user.id, req);
@@ -750,7 +826,7 @@ router.get('/daily', authMiddleware, async (req, res) => {
   if (req.user.role === 'employee') {
     const employeeId = new mongoose.Types.ObjectId(req.user.id);
     const [attendanceRecord, latestHeartbeat] = await Promise.all([
-      Attendance.findOne({ userId: employeeId, date }).lean(),
+      Attendance.findOne({ userId: employeeId, ...attendanceDateFilter(dateKey) }).lean(),
       Heartbeat.findOne({ userId: employeeId, timestamp: { $gte: date } })
         .sort({ timestamp: -1 })
         .lean(),
@@ -760,14 +836,11 @@ router.get('/daily', authMiddleware, async (req, res) => {
     const isFresh = clockedIn && latestHeartbeat && latestHeartbeat.timestamp >= cutoff;
     const status = isFresh ? latestHeartbeat.status : 'offline';
 
-    let activeMinutes = attendanceRecord?.totalActiveMinutes || 0;
-    let idleMinutes = attendanceRecord?.totalIdleMinutes || 0;
-
-    if (clockedIn && attendanceRecord?.checkIn) {
-      const summary = await calculateAttendanceMinutes(employeeId, attendanceRecord.checkIn, new Date());
-      activeMinutes = summary.totalActiveMinutes;
-      idleMinutes = summary.totalIdleMinutes;
-    }
+    const duration = attendanceRecord?.checkIn
+      ? getSafeAttendanceDuration(attendanceRecord.checkIn, attendanceRecord.checkOut || null, dateKey)
+      : null;
+    const activeMinutes = duration?.totalMinutes || 0;
+    const idleMinutes = clockedIn ? 0 : attendanceRecord?.totalIdleMinutes || 0;
 
     const record = {
       user: {
@@ -782,6 +855,7 @@ router.get('/daily', authMiddleware, async (req, res) => {
       checkOut: attendanceRecord?.checkOut || null,
       activeMinutes,
       idleMinutes,
+      totalMinutes: activeMinutes + idleMinutes,
       lastHeartbeatAt: latestHeartbeat?.timestamp || null,
       autoClockedOut: Boolean(attendanceRecord?.autoClockedOut),
     };
@@ -797,8 +871,8 @@ router.get('/daily', authMiddleware, async (req, res) => {
   const employeeIds = employees.map((employee) => employee._id);
 
   const [attendanceRecords, heartbeatStats] = await Promise.all([
-    Attendance.find({ userId: { $in: employeeIds }, date })
-      .select('userId checkIn checkOut totalActiveMinutes totalIdleMinutes autoClockedOut')
+    Attendance.find({ userId: { $in: employeeIds }, ...attendanceDateFilter(dateKey) })
+      .select('userId dateKey checkIn checkOut totalMinutes totalHours totalActiveMinutes totalIdleMinutes lastHeartbeatSource biometricPunches autoClockedOut')
       .lean(),
     employeeIds.length
       ? Heartbeat.aggregate([
@@ -836,18 +910,19 @@ router.get('/daily', authMiddleware, async (req, res) => {
     const heartbeat = heartbeatByUser.get(employee._id.toString());
     const clockedIn = Boolean(attendance?.checkIn && !attendance.checkOut);
     const isFresh = clockedIn && heartbeat && heartbeat.timestamp >= cutoff;
+    const duration = attendance?.checkIn
+      ? getSafeAttendanceDuration(attendance.checkIn, attendance.checkOut || null, getAttendanceDateKey(attendance) || dateKey)
+      : null;
+    const activeMinutes = duration?.totalMinutes || 0;
+    const idleMinutes = clockedIn ? 0 : attendance?.totalIdleMinutes || 0;
     return {
       user: employee,
       status: isFresh ? heartbeat.status : 'offline',
       clockedIn,
       checkIn: attendance?.checkIn || null,
       checkOut: attendance?.checkOut || null,
-      activeMinutes: attendance?.checkOut
-        ? attendance.totalActiveMinutes
-        : heartbeat?.activeSamples || 0,
-      idleMinutes: attendance?.checkOut
-        ? attendance.totalIdleMinutes
-        : heartbeat?.idleSamples || 0,
+      activeMinutes,
+      idleMinutes,
       lastHeartbeatAt: heartbeat?.timestamp || null,
       autoClockedOut: Boolean(attendance?.autoClockedOut),
     };
@@ -869,6 +944,7 @@ router.get('/live', authMiddleware, async (req, res) => {
   }
 
   const cutoff = new Date(Date.now() - HEARTBEAT_TIMEOUT_MS);
+  const dateKey = karachiDateKey(new Date());
 
   if (req.user.role === 'employee') {
     const employeeId = new mongoose.Types.ObjectId(req.user.id);
@@ -876,7 +952,7 @@ router.get('/live', authMiddleware, async (req, res) => {
       Heartbeat.findOne({ userId: employeeId }).sort({ timestamp: -1 }).lean(),
       Attendance.findOne({
         userId: employeeId,
-        date: utcDayStart(),
+        ...attendanceDateFilter(dateKey),
         checkIn: { $ne: null },
         checkOut: null,
       }).lean(),
@@ -895,6 +971,11 @@ router.get('/live', authMiddleware, async (req, res) => {
           },
           status: isFresh ? latestHeartbeat.status : 'offline',
           clockedIn,
+          checkIn: openAttendance?.checkIn || null,
+          checkOut: openAttendance?.checkOut || null,
+          activeMinutes: openAttendance?.checkIn
+            ? getSafeAttendanceDuration(openAttendance.checkIn, null, getAttendanceDateKey(openAttendance) || dateKey)?.totalMinutes || 0
+            : 0,
           lastHeartbeatAt: latestHeartbeat ? latestHeartbeat.timestamp : null,
         },
       ],
@@ -923,23 +1004,30 @@ router.get('/live', authMiddleware, async (req, res) => {
     employeeIds.length
       ? Attendance.find({
           userId: { $in: employeeIds },
-          date: utcDayStart(),
+          ...attendanceDateFilter(dateKey),
           checkIn: { $ne: null },
           checkOut: null,
-        }).select('userId').lean()
+        }).select('userId date dateKey checkIn checkOut totalMinutes totalActiveMinutes totalIdleMinutes').lean()
       : [],
   ]);
 
   const latestByUser = new Map(latestHeartbeats.map((heartbeat) => [heartbeat._id.toString(), heartbeat]));
-  const clockedInIds = new Set(openAttendance.map((record) => record.userId.toString()));
+  const attendanceByUser = new Map(openAttendance.map((record) => [record.userId.toString(), record]));
   const live = employees.map((employee) => {
     const heartbeat = latestByUser.get(employee._id.toString());
-    const clockedIn = clockedInIds.has(employee._id.toString());
+    const attendance = attendanceByUser.get(employee._id.toString());
+    const clockedIn = Boolean(attendance);
     const isFresh = clockedIn && heartbeat && heartbeat.timestamp >= cutoff;
+    const duration = attendance?.checkIn
+      ? getSafeAttendanceDuration(attendance.checkIn, null, getAttendanceDateKey(attendance) || dateKey)
+      : null;
     return {
       user: employee,
       status: isFresh ? heartbeat.status : 'offline',
       clockedIn,
+      checkIn: attendance?.checkIn || null,
+      checkOut: attendance?.checkOut || null,
+      activeMinutes: duration?.totalMinutes || 0,
       lastHeartbeatAt: heartbeat ? heartbeat.timestamp : null,
     };
   });
