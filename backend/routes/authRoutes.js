@@ -18,6 +18,7 @@ function serializeEmployee(user) {
     role: user.role,
     designation: user.designation || '',
     biometricId: user.biometricId ?? null,
+    biometricPin: user.biometricPin ?? null,
     isActive: user.isActive !== false,
     createdAt: user.createdAt,
     updatedAt: user.updatedAt,
@@ -63,14 +64,14 @@ router.get('/users', authMiddleware, isAdmin, async (req, res) => {
   if (req.query.includeInactive !== 'true') filter.isActive = { $ne: false };
 
   const users = await User.find(filter)
-    .select('_id fullName email role designation biometricId isActive createdAt updatedAt')
+    .select('_id fullName email role designation biometricId biometricPin isActive createdAt updatedAt')
     .sort({ fullName: 1 })
     .lean();
   return res.json({ users: users.map(serializeEmployee) });
 });
 
 router.post('/register', authMiddleware, isAdmin, async (req, res) => {
-  const { fullName, email, password, role = 'employee', designation = '', biometricId } = req.body || {};
+  const { fullName, email, password, role = 'employee', designation = '', biometricId, biometricPin } = req.body || {};
   if (
     typeof fullName !== 'string' ||
     !fullName.trim() ||
@@ -78,6 +79,7 @@ router.post('/register', authMiddleware, isAdmin, async (req, res) => {
     !EMAIL_PATTERN.test(email.trim()) ||
     typeof password !== 'string' ||
     password.length < 8 ||
+    (biometricPin !== undefined && biometricPin !== null && typeof biometricPin !== 'string' && typeof biometricPin !== 'number') ||
     !['admin', 'employee'].includes(role)
   ) {
     return res.status(400).json({
@@ -99,9 +101,15 @@ router.post('/register', authMiddleware, isAdmin, async (req, res) => {
       role,
       designation: typeof designation === 'string' ? designation.trim() : '',
       biometricId: biometricId !== undefined && biometricId !== '' && biometricId !== null ? Number(biometricId) : undefined,
+      biometricPin: biometricPin !== undefined && biometricPin !== null && String(biometricPin).trim() !== ''
+        ? String(biometricPin).trim()
+        : undefined,
     });
   } catch (error) {
     if (error.code === 11000) {
+      if (error.keyPattern?.biometricPin) {
+        return res.status(409).json({ error: 'That biometric PIN is already assigned to another employee.' });
+      }
       return res.status(409).json({ error: 'A user with that email already exists.' });
     }
     throw error;
@@ -185,21 +193,36 @@ router.patch('/users/:id', authMiddleware, isAdmin, async (req, res) => {
       ? null
       : Number(body.biometricId);
   }
-  if (Object.keys(updates).length === 0) {
+  const unset = {};
+  if (Object.prototype.hasOwnProperty.call(body, 'biometricPin')) {
+    if (body.biometricPin !== '' && body.biometricPin !== null && typeof body.biometricPin !== 'string' && typeof body.biometricPin !== 'number') {
+      return res.status(400).json({ error: 'Biometric PIN must be a string or number.' });
+    }
+    const pin = body.biometricPin === null ? '' : String(body.biometricPin).trim();
+    if (pin) updates.biometricPin = pin;
+    else unset.biometricPin = 1;
+  }
+  if (Object.keys(updates).length === 0 && Object.keys(unset).length === 0) {
     return res.status(400).json({ error: 'Provide employee details or an account status to update.' });
   }
 
   try {
     const user = await User.findOneAndUpdate(
       { _id: req.params.id, role: 'employee' },
-      { $set: updates },
+      {
+        ...(Object.keys(updates).length ? { $set: updates } : {}),
+        ...(Object.keys(unset).length ? { $unset: unset } : {}),
+      },
       { new: true, runValidators: true }
-    ).select('_id fullName email role designation biometricId isActive createdAt updatedAt');
+    ).select('_id fullName email role designation biometricId biometricPin isActive createdAt updatedAt');
     if (!user) return res.status(404).json({ error: 'Employee account not found.' });
     publishWorkspaceChange(req, 'employees');
     return res.json({ user: serializeEmployee(user) });
   } catch (error) {
     if (error.code === 11000) {
+      if (error.keyPattern?.biometricPin) {
+        return res.status(409).json({ error: 'That biometric PIN is already assigned to another employee.' });
+      }
       return res.status(409).json({ error: 'A user with that email already exists.' });
     }
     throw error;

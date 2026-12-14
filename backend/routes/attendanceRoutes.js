@@ -1,5 +1,6 @@
 const express = require('express');
 const mongoose = require('mongoose');
+const crypto = require('node:crypto');
 
 const Attendance = require('../models/Attendance');
 const Heartbeat = require('../models/Heartbeat');
@@ -11,9 +12,69 @@ const router = express.Router();
 const HEARTBEAT_TIMEOUT_MS = 2 * 60 * 1000;
 const AUTO_CLOCKOUT_MINUTES = Math.max(5, Number(process.env.AUTO_CLOCKOUT_MINUTES || 15));
 const AUTO_CLOCKOUT_MS = AUTO_CLOCKOUT_MINUTES * 60 * 1000;
+const KARACHI_TIME_ZONE = 'Asia/Karachi';
+const KARACHI_DAY_FORMATTER = new Intl.DateTimeFormat('en-CA', {
+  timeZone: KARACHI_TIME_ZONE,
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+});
+const KARACHI_TIME_PARTS_FORMATTER = new Intl.DateTimeFormat('en-GB', {
+  timeZone: KARACHI_TIME_ZONE,
+  hour: '2-digit',
+  minute: '2-digit',
+  hourCycle: 'h23',
+});
 
 function utcDayStart(date = new Date()) {
   return new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
+}
+
+function karachiDateKey(date) {
+  const parts = Object.fromEntries(KARACHI_DAY_FORMATTER.formatToParts(date).map(({ type, value }) => [type, value]));
+  return `${parts.year}-${parts.month}-${parts.day}`;
+}
+
+function parseBiometricRecordTime(value) {
+  if (typeof value !== 'string' || !value.trim()) return null;
+  const raw = value.trim();
+  const hasZone = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(raw);
+  if (hasZone) {
+    const timestamp = new Date(raw);
+    return Number.isNaN(timestamp.getTime()) ? null : { timestamp, dateKey: karachiDateKey(timestamp) };
+  }
+
+  const match = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3}))?)?$/.exec(raw);
+  if (!match) return null;
+  const [, yearText, monthText, dayText, hourText, minuteText, secondText = '0', millisecondText = '0'] = match;
+  const [year, month, day, hour, minute, second] = [yearText, monthText, dayText, hourText, minuteText, secondText].map(Number);
+  const millisecond = Number(millisecondText.padEnd(3, '0'));
+  const localWallTime = Date.UTC(year, month - 1, day, hour, minute, second, millisecond);
+  const check = new Date(localWallTime);
+  if (
+    check.getUTCFullYear() !== year || check.getUTCMonth() + 1 !== month || check.getUTCDate() !== day ||
+    check.getUTCHours() !== hour || check.getUTCMinutes() !== minute || check.getUTCSeconds() !== second
+  ) return null;
+
+  // ZKTeco's timezone-less device timestamps are office-local PKT (UTC+05:00).
+  return { timestamp: new Date(localWallTime - 5 * 60 * 60 * 1000), dateKey: `${yearText}-${monthText}-${dayText}` };
+}
+
+function karachiMinuteOfDay(date) {
+  const parts = Object.fromEntries(KARACHI_TIME_PARTS_FORMATTER.formatToParts(date).map(({ type, value }) => [type, value]));
+  return Number(parts.hour) * 60 + Number(parts.minute);
+}
+
+function startOfStoredDay(dateKey) {
+  const [year, month, day] = dateKey.split('-').map(Number);
+  return new Date(Date.UTC(year, month - 1, day));
+}
+
+function parseOfficeStartMinutes() {
+  const value = process.env.OFFICE_START_TIME || '09:00';
+  const match = /^(\d{2}):(\d{2})$/.exec(value);
+  if (!match || Number(match[1]) > 23 || Number(match[2]) > 59) return 9 * 60;
+  return Number(match[1]) * 60 + Number(match[2]);
 }
 
 async function calculateAttendanceMinutes(userId, startTime, endTime = new Date()) {
@@ -47,6 +108,174 @@ async function calculateAttendanceMinutes(userId, startTime, endTime = new Date(
     totalIdleMinutes: summary.totalIdleMinutes || 0,
   };
 }
+
+router.post('/biometric-sync', async (req, res) => {
+  const expectedSecret = process.env.BIOMETRIC_BRIDGE_SECRET;
+  if (!expectedSecret) {
+    return res.status(503).json({ error: 'Biometric bridge sync is not configured.' });
+  }
+  const providedSecret = req.get('x-bridge-secret') || '';
+  const expectedBuffer = Buffer.from(expectedSecret);
+  const providedBuffer = Buffer.from(providedSecret);
+  if (expectedBuffer.length !== providedBuffer.length || !crypto.timingSafeEqual(expectedBuffer, providedBuffer)) {
+    return res.status(401).json({ error: 'Unauthorized biometric bridge request.' });
+  }
+
+  const { deviceIp, logs } = req.body || {};
+  if (typeof deviceIp !== 'string' || !deviceIp.trim() || !Array.isArray(logs) || logs.length > 10000) {
+    return res.status(400).json({ error: 'deviceIp and a logs array of at most 10000 records are required.' });
+  }
+
+  const parsedLogs = [];
+  let invalidLogs = 0;
+  for (const log of logs) {
+    if (!log || (typeof log.deviceUserId !== 'string' && typeof log.deviceUserId !== 'number')) {
+      invalidLogs += 1;
+      continue;
+    }
+    const pin = String(log.deviceUserId).trim();
+    const parsedTime = parseBiometricRecordTime(log.recordTime);
+    if (!pin || !parsedTime) {
+      invalidLogs += 1;
+      continue;
+    }
+    parsedLogs.push({ pin, ...parsedTime });
+  }
+
+  const pins = [...new Set(parsedLogs.map((log) => log.pin))];
+  const employees = pins.length
+    ? await User.find({ biometricPin: { $in: pins }, role: 'employee', isActive: { $ne: false } })
+        .select('_id biometricPin')
+        .lean()
+    : [];
+  const employeesByPin = new Map(employees.map((employee) => [employee.biometricPin, employee]));
+  const groups = new Map();
+  let unmappedPins = 0;
+
+  for (const log of parsedLogs) {
+    const employee = employeesByPin.get(log.pin);
+    if (!employee) {
+      unmappedPins += 1;
+      continue;
+    }
+    const key = `${employee._id.toString()}|${log.dateKey}`;
+    if (!groups.has(key)) groups.set(key, { userId: employee._id, dateKey: log.dateKey, punches: [] });
+    groups.get(key).punches.push(log.timestamp);
+  }
+
+  const groupValues = [...groups.values()];
+  const userIds = [...new Map(groupValues.map((group) => [group.userId.toString(), group.userId])).values()];
+  const dates = [...new Set(groupValues.map((group) => group.dateKey))].map(startOfStoredDay);
+  const existingRecords = userIds.length
+    ? await Attendance.find({ userId: { $in: userIds }, date: { $in: dates } })
+    : [];
+  const attendanceByKey = new Map(existingRecords.map((record) => [
+    `${record.userId.toString()}|${new Date(record.date).toISOString().slice(0, 10)}`,
+    record,
+  ]));
+
+  let syncedCount = 0;
+  let skippedDuplicates = 0;
+  const duplicateWindowMs = 60 * 1000;
+  const minimumShiftMs = 5 * 60 * 1000;
+  const officeStartMinutes = parseOfficeStartMinutes();
+
+  for (const group of groupValues) {
+    group.punches.sort((left, right) => left - right);
+    const key = `${group.userId.toString()}|${group.dateKey}`;
+    let attendance = attendanceByKey.get(key) || null;
+    const knownPunches = attendance
+      ? [
+          ...(attendance.biometricPunches || []).map((time) => new Date(time)),
+          ...(attendance.checkIn ? [new Date(attendance.checkIn)] : []),
+          ...(attendance.checkOut ? [new Date(attendance.checkOut)] : []),
+        ]
+      : [];
+    const accepted = [];
+
+    for (const punch of group.punches) {
+      const duplicate = [...knownPunches, ...accepted].some((known) => Math.abs(known.getTime() - punch.getTime()) < duplicateWindowMs);
+      if (duplicate) skippedDuplicates += 1;
+      else accepted.push(punch);
+    }
+    if (!accepted.length) continue;
+
+    const applyPunches = (record, acceptedPunches) => {
+      const allBiometricPunches = [
+        ...(record.biometricPunches || []).map((time) => new Date(time)),
+        ...acceptedPunches,
+      ];
+      const existingCheckIn = record.checkIn ? new Date(record.checkIn) : null;
+      const checkIn = [existingCheckIn, ...allBiometricPunches]
+        .filter(Boolean)
+        .reduce((earliest, time) => !earliest || time < earliest ? time : earliest, null);
+      const existingCheckOut = record.checkOut ? new Date(record.checkOut) : null;
+      const checkOut = [...allBiometricPunches, existingCheckOut]
+        .filter((time) => time && time.getTime() - checkIn.getTime() >= minimumShiftMs)
+        .reduce((latest, time) => !latest || time > latest ? time : latest, null);
+      record.userId = group.userId;
+      record.date = startOfStoredDay(group.dateKey);
+      record.checkIn = checkIn;
+      record.checkOut = checkOut;
+      record.biometricPunches = allBiometricPunches;
+      record.totalHours = checkOut
+        ? Math.round(((checkOut.getTime() - checkIn.getTime()) / 3_600_000) * 100) / 100
+        : 0;
+      record.attendanceStatus = karachiMinuteOfDay(checkIn) > officeStartMinutes ? 'Late' : 'Present';
+      record.lastHeartbeatAt = allBiometricPunches.reduce((latest, time) => !latest || time > latest ? time : latest, null);
+      record.lastHeartbeatSource = 'biometric';
+      record.autoClockedOut = false;
+      record.autoClockedOutReason = undefined;
+      return record;
+    };
+
+    if (!attendance) attendance = new Attendance();
+    applyPunches(attendance, accepted);
+    try {
+      await attendance.save();
+      syncedCount += accepted.length;
+      attendanceByKey.set(key, attendance);
+      try {
+        publishWorkspaceChange(req, 'attendance', {
+          action: 'biometric-sync',
+          userId: group.userId.toString(),
+          attendance,
+          deviceIp: deviceIp.trim(),
+        });
+      } catch (_) {}
+    } catch (error) {
+      if (error.code !== 11000) throw error;
+      // Another bridge request created this employee/day concurrently; reload and merge idempotently.
+      const racedRecord = await Attendance.findOne({ userId: group.userId, date: startOfStoredDay(group.dateKey) });
+      if (!racedRecord) throw error;
+      const racedPunches = accepted.filter((punch) => {
+        const known = [
+          ...(racedRecord.biometricPunches || []).map((time) => new Date(time)),
+          ...(racedRecord.checkIn ? [new Date(racedRecord.checkIn)] : []),
+          ...(racedRecord.checkOut ? [new Date(racedRecord.checkOut)] : []),
+        ];
+        const duplicate = known.some((time) => Math.abs(time.getTime() - punch.getTime()) < duplicateWindowMs);
+        if (duplicate) skippedDuplicates += 1;
+        return !duplicate;
+      });
+      if (!racedPunches.length) continue;
+      applyPunches(racedRecord, racedPunches);
+      await racedRecord.save();
+      syncedCount += racedPunches.length;
+      attendanceByKey.set(key, racedRecord);
+      try {
+        publishWorkspaceChange(req, 'attendance', {
+          action: 'biometric-sync',
+          userId: group.userId.toString(),
+          attendance: racedRecord,
+          deviceIp: deviceIp.trim(),
+        });
+      } catch (_) {}
+    }
+  }
+
+  return res.json({ success: true, syncedCount, skippedDuplicates, unmappedPins, invalidLogs });
+});
 
 /**
  * Reconciles open attendance sessions where the user's PC was shut off, slept,

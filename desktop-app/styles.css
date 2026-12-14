@@ -24,9 +24,93 @@ body {
 
 .header {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 12px;
   margin-bottom: 22px;
+}
+
+.zk-bridge {
+  display: flex;
+  flex-basis: 100%;
+  align-items: center;
+  justify-content: space-between;
+  gap: 9px;
+  min-width: 0;
+  margin-left: 54px;
+  padding: 7px 9px;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  background: #fff;
+}
+
+.zk-bridge-state {
+  display: inline-flex;
+  min-width: 0;
+  align-items: center;
+  gap: 7px;
+  color: #64748b;
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.zk-bridge-state > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.zk-bridge-dot {
+  width: 7px;
+  height: 7px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  background: #94a3b8;
+}
+
+.zk-bridge-dot.connected {
+  background: #10b981;
+  box-shadow: 0 0 0 3px rgb(16 185 129 / 12%);
+}
+
+.sync-now-button {
+  display: inline-flex;
+  min-height: 27px;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 0 9px;
+  border: 1px solid #bfdbfe;
+  border-radius: 7px;
+  color: #1d4ed8;
+  background: #eff6ff;
+  cursor: pointer;
+  font: inherit;
+  font-size: 10px;
+  font-weight: 650;
+}
+
+.sync-now-button:hover:not(:disabled) {
+  background: #dbeafe;
+}
+
+.sync-now-button:disabled {
+  cursor: wait;
+  opacity: 0.75;
+}
+
+.sync-spinner {
+  width: 11px;
+  height: 11px;
+  border: 2px solid rgb(37 99 235 / 25%);
+  border-top-color: #2563eb;
+  border-radius: 50%;
+  animation: zk-spin 0.75s linear infinite;
+}
+
+@keyframes zk-spin {
+  to { transform: rotate(360deg); }
 }
 
 .brand-mark {

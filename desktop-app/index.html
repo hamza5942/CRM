@@ -18,6 +18,16 @@
           <h1>Employee Tracker</h1>
           <p class="subtitle">Work status and attendance</p>
         </div>
+        <div class="zk-bridge" aria-live="polite">
+          <span class="zk-bridge-state">
+            <span id="zk-bridge-dot" class="zk-bridge-dot" aria-hidden="true"></span>
+            <span id="zk-bridge-label">ZKTeco (192.168.1.18): Offline</span>
+          </span>
+          <button id="zk-sync-button" class="sync-now-button" type="button">
+            <span id="zk-sync-spinner" class="sync-spinner" aria-hidden="true" hidden></span>
+            <span id="zk-sync-label">Sync Now</span>
+          </button>
+        </div>
       </header>
 
       <section id="login-view" class="card" hidden>

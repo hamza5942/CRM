@@ -8,6 +8,7 @@ const userSchema = new mongoose.Schema(
     role: { type: String, enum: ['admin', 'employee'], default: 'employee' },
     designation: { type: String, trim: true, default: '' },
     biometricId: { type: Number, unique: true, sparse: true },
+    biometricPin: { type: String, trim: true, unique: true, sparse: true },
     isActive: { type: Boolean, default: true },
   },
   { timestamps: true }

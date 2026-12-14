@@ -12,3 +12,13 @@ contextBridge.exposeInMainWorld('tracker', {
     return () => ipcRenderer.removeListener('tracker:state', listener);
   },
 });
+
+contextBridge.exposeInMainWorld('zkBridge', {
+  getStatus: () => ipcRenderer.invoke('zk-bridge:get-status'),
+  syncNow: () => ipcRenderer.invoke('zk-bridge:sync-now'),
+  onStatusChange(callback) {
+    const listener = (_event, status) => callback(status);
+    ipcRenderer.on('zk-bridge:status', listener);
+    return () => ipcRenderer.removeListener('zk-bridge:status', listener);
+  },
+});

@@ -14,7 +14,7 @@ try {
 }
 
 const axios = require('axios');
-const k50Sync = require('./k50Sync');
+const zkBridge = require('./electron/zkBridge');
 const {
   app,
   BrowserWindow,
@@ -26,6 +26,22 @@ const {
   ipcMain,
   Notification,
 } = require('electron');
+
+// Chromium cache files are disposable. Keep them in a fresh per-user temp directory
+// so stale or ACL-restricted cache folders cannot prevent Electron from starting.
+const chromiumSessionDataPath = path.join(
+  app.getPath('temp'),
+  'CodexSolutions',
+  'EmployeeTracker',
+  'ChromiumSession'
+);
+try {
+  fs.mkdirSync(chromiumSessionDataPath, { recursive: true });
+  app.setPath('sessionData', chromiumSessionDataPath);
+  app.commandLine.appendSwitch('disk-cache-dir', path.join(chromiumSessionDataPath, 'Cache'));
+} catch (error) {
+  console.warn('Unable to configure the writable Chromium cache directory:', error.message);
+}
 
 const HEARTBEAT_INTERVAL_MS = 60_000;
 const SYNC_INTERVAL_MS = 10_000;
@@ -52,6 +68,8 @@ let forcedStatus = null;
 let lastError = '';
 let isQuitting = false;
 let todayStats = { activeMinutes: 0, idleMinutes: 0 };
+let zkBridgeShutdownStarted = false;
+let zkBridgeShutdownComplete = false;
 
 const api = axios.create({
   baseURL: API_BASE_URL,
@@ -713,6 +731,8 @@ ipcMain.handle('tracker:login', async (_event, credentials) => login(credentials
 ipcMain.handle('tracker:start', () => beginTracking());
 ipcMain.handle('tracker:stop', () => endTracking());
 ipcMain.handle('tracker:logout', () => logout());
+ipcMain.handle('zk-bridge:get-status', () => zkBridge.getStatus());
+ipcMain.handle('zk-bridge:sync-now', () => zkBridge.syncAttendanceLogs());
 
 app.whenReady().then(() => {
   restoreSession();
@@ -722,6 +742,14 @@ app.whenReady().then(() => {
   updateTrayMenu();
   startHeartbeatTimer();
   startSyncTimer();
+  zkBridge.start({
+    userDataDir: app.getPath('userData'),
+    onStatusChange: (status) => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('zk-bridge:status', status);
+      }
+    },
+  });
 
   const startupUrl = process.argv.find((arg) => typeof arg === 'string' && arg.startsWith('crm-tracker://'));
   if (startupUrl) {
@@ -770,22 +798,6 @@ app.whenReady().then(() => {
   createWindow(!process.argv.includes('--hidden'));
   if (tracking) void sendHeartbeat();
 
-  k50Sync.init({
-    apiBaseUrl: API_BASE_URL,
-    appDataDir: app.getPath('userData'),
-    onStatusChange: (status) => {
-      console.log('[K50 Sync Status]:', status);
-    },
-    onPunch: ({ biometricId, punchTime, serverResult }) => {
-      if (Notification.isSupported()) {
-        new Notification({
-          title: 'ZKTeco K50 Punch',
-          body: serverResult?.message || `Punch synced for User #${biometricId}`,
-          silent: false,
-        }).show();
-      }
-    },
-  });
 });
 
 app.on('open-url', (event, url) => {
@@ -795,9 +807,17 @@ app.on('open-url', (event, url) => {
 
 app.on('activate', createWindow);
 app.on('before-quit', async (event) => {
-  k50Sync.stop();
   if (heartbeatTimer) clearInterval(heartbeatTimer);
   if (syncTimer) clearInterval(syncTimer);
+  if (!zkBridgeShutdownComplete) {
+    event.preventDefault();
+    if (zkBridgeShutdownStarted) return;
+    zkBridgeShutdownStarted = true;
+    await zkBridge.stop();
+    zkBridgeShutdownComplete = true;
+    app.quit();
+    return;
+  }
   if (!isCleanedUp && session && tracking) {
     event.preventDefault();
     isQuitting = true;

@@ -4,6 +4,26 @@ const loginForm = document.getElementById('login-form');
 const message = document.getElementById('message');
 const trackingButton = document.getElementById('tracking-button');
 const logoutButton = document.getElementById('logout-button');
+const zkBridgeLabel = document.getElementById('zk-bridge-label');
+const zkBridgeDot = document.getElementById('zk-bridge-dot');
+const zkSyncButton = document.getElementById('zk-sync-button');
+const zkSyncSpinner = document.getElementById('zk-sync-spinner');
+
+function renderZkBridge(status = {}) {
+  const connected = status.status === 'connected';
+  const deviceIp = status.deviceIp || '192.168.1.18';
+  const lastSyncTime = status.lastSyncedAt
+    ? new Date(status.lastSyncedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+    : '';
+  zkBridgeLabel.textContent = connected
+    ? `ZKTeco (${deviceIp}): Synced${lastSyncTime ? ` · ${lastSyncTime}` : ''}`
+    : `ZKTeco (${deviceIp}): Offline`;
+  zkBridgeDot.className = `zk-bridge-dot ${connected ? 'connected' : ''}`;
+  const syncing = Boolean(status.syncing);
+  zkSyncButton.disabled = syncing;
+  zkSyncSpinner.hidden = !syncing;
+  zkSyncButton.classList.toggle('is-syncing', syncing);
+}
 
 function formatDuration(mins) {
   const m = Math.max(0, Math.floor(mins || 0));
@@ -108,5 +128,19 @@ logoutButton.addEventListener('click', async () => {
   }
 });
 
+zkSyncButton.addEventListener('click', async () => {
+  zkSyncButton.disabled = true;
+  zkSyncSpinner.hidden = false;
+  zkSyncButton.classList.add('is-syncing');
+  try {
+    renderZkBridge(await window.zkBridge.syncNow());
+  } catch (_) {
+    // Sync failures are represented by the offline status; they never interrupt the employee UI.
+    renderZkBridge(await window.zkBridge.getStatus().catch(() => ({ status: 'offline' })));
+  }
+});
+
 window.tracker.onStateChange(render);
 window.tracker.getState().then(render).catch(showError);
+window.zkBridge.onStatusChange(renderZkBridge);
+window.zkBridge.getStatus().then(renderZkBridge).catch(() => renderZkBridge({ status: 'offline' }));
