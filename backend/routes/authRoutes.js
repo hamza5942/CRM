@@ -17,6 +17,8 @@ function serializeEmployee(user) {
     email: user.email,
     role: user.role,
     designation: user.designation || '',
+    phone: user.phone || '',
+    whatsappNumber: user.whatsappNumber || '',
     biometricId: user.biometricId ?? null,
     biometricPin: user.biometricPin ?? null,
     isActive: user.isActive !== false,
@@ -64,14 +66,14 @@ router.get('/users', authMiddleware, isAdmin, async (req, res) => {
   if (req.query.includeInactive !== 'true') filter.isActive = { $ne: false };
 
   const users = await User.find(filter)
-    .select('_id fullName email role designation biometricId biometricPin isActive createdAt updatedAt')
+    .select('_id fullName email role designation phone whatsappNumber biometricId biometricPin isActive createdAt updatedAt')
     .sort({ fullName: 1 })
     .lean();
   return res.json({ users: users.map(serializeEmployee) });
 });
 
 router.post('/register', authMiddleware, isAdmin, async (req, res) => {
-  const { fullName, email, password, role = 'employee', designation = '', biometricId, biometricPin } = req.body || {};
+  const { fullName, email, password, role = 'employee', designation = '', phone = '', whatsappNumber = '', biometricId, biometricPin } = req.body || {};
   if (
     typeof fullName !== 'string' ||
     !fullName.trim() ||
@@ -79,6 +81,8 @@ router.post('/register', authMiddleware, isAdmin, async (req, res) => {
     !EMAIL_PATTERN.test(email.trim()) ||
     typeof password !== 'string' ||
     password.length < 8 ||
+    (phone !== undefined && typeof phone !== 'string') ||
+    (whatsappNumber !== undefined && typeof whatsappNumber !== 'string') ||
     (biometricPin !== undefined && biometricPin !== null && typeof biometricPin !== 'string' && typeof biometricPin !== 'number') ||
     !['admin', 'employee'].includes(role)
   ) {
@@ -100,6 +104,8 @@ router.post('/register', authMiddleware, isAdmin, async (req, res) => {
       password: await bcrypt.hash(password, 12),
       role,
       designation: typeof designation === 'string' ? designation.trim() : '',
+      phone: typeof phone === 'string' ? phone.trim() : '',
+      whatsappNumber: typeof whatsappNumber === 'string' ? whatsappNumber.trim() : '',
       biometricId: biometricId !== undefined && biometricId !== '' && biometricId !== null ? Number(biometricId) : undefined,
       biometricPin: biometricPin !== undefined && biometricPin !== null && String(biometricPin).trim() !== ''
         ? String(biometricPin).trim()
@@ -136,6 +142,14 @@ router.patch('/profile/me', authMiddleware, async (req, res) => {
     }
     updates.designation = body.designation.trim();
   }
+  for (const field of ['phone', 'whatsappNumber']) {
+    if (Object.prototype.hasOwnProperty.call(body, field)) {
+      if (typeof body[field] !== 'string') {
+        return res.status(400).json({ error: `${field} must be a string.` });
+      }
+      updates[field] = body[field].trim();
+    }
+  }
   if (Object.keys(updates).length === 0) {
     return res.status(400).json({ error: 'Provide a name or designation to update.' });
   }
@@ -144,7 +158,7 @@ router.patch('/profile/me', authMiddleware, async (req, res) => {
     req.user.id,
     { $set: updates },
     { new: true, runValidators: true }
-  ).select('_id fullName email role designation isActive createdAt updatedAt');
+  ).select('_id fullName email role designation phone whatsappNumber isActive createdAt updatedAt');
   if (!user) return res.status(404).json({ error: 'User account not found.' });
 
   publishWorkspaceChange(req, 'employees');
@@ -175,6 +189,14 @@ router.patch('/users/:id', authMiddleware, isAdmin, async (req, res) => {
       return res.status(400).json({ error: 'Designation must be a string.' });
     }
     updates.designation = body.designation.trim();
+  }
+  for (const field of ['phone', 'whatsappNumber']) {
+    if (Object.prototype.hasOwnProperty.call(body, field)) {
+      if (typeof body[field] !== 'string') {
+        return res.status(400).json({ error: `${field} must be a string.` });
+      }
+      updates[field] = body[field].trim();
+    }
   }
   if (Object.prototype.hasOwnProperty.call(body, 'password')) {
     if (typeof body.password !== 'string' || body.password.length < 8) {
@@ -214,7 +236,7 @@ router.patch('/users/:id', authMiddleware, isAdmin, async (req, res) => {
         ...(Object.keys(unset).length ? { $unset: unset } : {}),
       },
       { new: true, runValidators: true }
-    ).select('_id fullName email role designation biometricId biometricPin isActive createdAt updatedAt');
+    ).select('_id fullName email role designation phone whatsappNumber biometricId biometricPin isActive createdAt updatedAt');
     if (!user) return res.status(404).json({ error: 'Employee account not found.' });
     if (updates.isActive === false || updates.email) disconnectUserSockets(user._id);
     publishWorkspaceChange(req, 'employees');

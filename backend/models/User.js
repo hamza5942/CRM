@@ -7,6 +7,8 @@ const userSchema = new mongoose.Schema(
     password: { type: String, required: true },
     role: { type: String, enum: ['admin', 'employee'], default: 'employee' },
     designation: { type: String, trim: true, default: '' },
+    phone: { type: String, trim: true, default: '' },
+    whatsappNumber: { type: String, trim: true, default: '' },
     biometricId: { type: Number, unique: true, sparse: true },
     biometricPin: { type: String, trim: true, unique: true, sparse: true },
     isActive: { type: Boolean, default: true },

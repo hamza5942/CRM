@@ -16,6 +16,7 @@ const chatRoutes = require('./routes/chatRoutes');
 const leadRoutes = require('./routes/leadRoutes');
 const leaveRoutes = require('./routes/leaveRoutes');
 const taskRoutes = require('./routes/taskRoutes');
+const docVaultRoutes = require('./routes/docVaultRoutes');
 
 const app = express();
 
@@ -69,6 +70,7 @@ app.use('/api/attendance', attendanceRoutes);
 app.use('/api/admin/reports', adminReportsRoutes);
 app.use('/api/leaves', leaveRoutes);
 app.use('/api/tasks', taskRoutes);
+app.use('/api/doc-vault', docVaultRoutes);
 app.use('/api/leads', leadRoutes);
 
 app.use((_req, res) => {
@@ -107,6 +109,7 @@ async function startServer() {
   const port = Number(process.env.PORT) || 5000;
   const server = createServer(app);
   app.set('io', attachRealtime(server, allowedOrigins));
+  docVaultRoutes.startDocVaultReminderWorker();
   server.listen(port, () => {
     console.log(`Backend running on port ${port}`);
   });

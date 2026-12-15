@@ -8,7 +8,7 @@ import { useAuth } from "../../components/AuthContext";
 
 const inputClassName = "h-11 w-full rounded-xl border border-slate-200 bg-white px-3.5 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 hover:border-slate-300 focus:border-indigo-400 focus:ring-4 focus:ring-indigo-50";
 
-const emptyCreateForm = { fullName: "", email: "", designation: "", biometricId: "", biometricPin: "", password: "", confirmPassword: "" };
+const emptyCreateForm = { fullName: "", email: "", designation: "", phone: "", whatsappNumber: "", biometricId: "", biometricPin: "", password: "", confirmPassword: "" };
 
 function normalizeEmployee(user) {
   const id = user?.id ?? user?._id;
@@ -27,7 +27,7 @@ export default function EmployeesPage() {
   const [createOpen, setCreateOpen] = useState(false);
   const [createForm, setCreateForm] = useState(emptyCreateForm);
   const [editingEmployee, setEditingEmployee] = useState(null);
-  const [editForm, setEditForm] = useState({ fullName: "", email: "", designation: "", biometricPin: "", password: "" });
+  const [editForm, setEditForm] = useState({ fullName: "", email: "", designation: "", phone: "", whatsappNumber: "", biometricPin: "", password: "" });
   const [createdEmployee, setCreatedEmployee] = useState(null);
 
   const handleError = useCallback((requestError) => {
@@ -82,6 +82,8 @@ export default function EmployeesPage() {
           fullName: createForm.fullName.trim(),
           email: createForm.email.trim().toLowerCase(),
           designation: createForm.designation.trim(),
+          phone: createForm.phone.trim(),
+          whatsappNumber: createForm.whatsappNumber.trim(),
           biometricId: createForm.biometricId ? Number(createForm.biometricId) : undefined,
           biometricPin: createForm.biometricPin.trim() || undefined,
           password: createForm.password,
@@ -111,6 +113,8 @@ export default function EmployeesPage() {
       fullName: employee.fullName,
       email: employee.email,
       designation: employee.designation || "",
+      phone: employee.phone || "",
+      whatsappNumber: employee.whatsappNumber || "",
       biometricId: employee.biometricId !== null && employee.biometricId !== undefined ? String(employee.biometricId) : "",
       biometricPin: employee.biometricPin !== null && employee.biometricPin !== undefined ? String(employee.biometricPin) : "",
       password: "",
@@ -125,6 +129,8 @@ export default function EmployeesPage() {
       fullName: editForm.fullName.trim(),
       email: editForm.email.trim().toLowerCase(),
       designation: editForm.designation.trim(),
+      phone: editForm.phone.trim(),
+      whatsappNumber: editForm.whatsappNumber.trim(),
       biometricId: editForm.biometricId === "" ? null : Number(editForm.biometricId),
       biometricPin: editForm.biometricPin.trim() || null,
     };
@@ -241,6 +247,8 @@ export default function EmployeesPage() {
             <label className="text-sm font-medium text-slate-700" htmlFor="employee-name">Full name<input autoComplete="name" className={`${inputClassName} mt-2`} id="employee-name" onChange={(event) => setCreateForm({ ...createForm, fullName: event.target.value })} placeholder="Employee name" required value={createForm.fullName} /></label>
             <label className="text-sm font-medium text-slate-700" htmlFor="employee-email">Work email<input autoComplete="email" className={`${inputClassName} mt-2`} id="employee-email" onChange={(event) => setCreateForm({ ...createForm, email: event.target.value })} placeholder="employee@company.com" required type="email" value={createForm.email} /></label>
             <label className="text-sm font-medium text-slate-700 sm:col-span-2" htmlFor="employee-designation">Designation / Role<input className={`${inputClassName} mt-2`} id="employee-designation" onChange={(event) => setCreateForm({ ...createForm, designation: event.target.value })} placeholder="e.g. Senior Frontend Developer, QA Engineer, Sales Lead" value={createForm.designation} /></label>
+            <label className="text-sm font-medium text-slate-700" htmlFor="employee-phone">Phone<input className={`${inputClassName} mt-2`} id="employee-phone" onChange={(event) => setCreateForm({ ...createForm, phone: event.target.value })} placeholder="0300 1234567" value={createForm.phone} /></label>
+            <label className="text-sm font-medium text-slate-700" htmlFor="employee-whatsapp">WhatsApp number<input className={`${inputClassName} mt-2`} id="employee-whatsapp" onChange={(event) => setCreateForm({ ...createForm, whatsappNumber: event.target.value })} placeholder="923001234567" value={createForm.whatsappNumber} /></label>
             <label className="text-sm font-medium text-slate-700 sm:col-span-2" htmlFor="employee-biometric-id">Desktop K50 Punch ID (Optional)<input className={`${inputClassName} mt-2`} id="employee-biometric-id" min="1" onChange={(event) => setCreateForm({ ...createForm, biometricId: event.target.value })} placeholder="e.g. 1, 2, 101 (Enrollment ID on K50 machine)" type="number" value={createForm.biometricId} /><span className="mt-1 block text-xs font-normal text-slate-400">Used by the existing desktop K50 punch integration.</span></label>
             <label className="text-sm font-medium text-slate-700 sm:col-span-2" htmlFor="employee-biometric-pin">Office Bridge PIN (Optional)<input className={`${inputClassName} mt-2`} id="employee-biometric-pin" onChange={(event) => setCreateForm({ ...createForm, biometricPin: event.target.value })} placeholder="Device User ID, e.g. 1" value={createForm.biometricPin} /><span className="mt-1 block text-xs font-normal text-slate-400">Matches the deviceUserId sent by the local office bridge.</span></label>
             <label className="text-sm font-medium text-slate-700" htmlFor="employee-password">Initial password<input autoComplete="new-password" className={`${inputClassName} mt-2`} id="employee-password" minLength={8} onChange={(event) => setCreateForm({ ...createForm, password: event.target.value })} required type="password" value={createForm.password} /><span className="mt-1 block text-xs font-normal text-slate-400">At least 8 characters.</span></label>
@@ -314,6 +322,8 @@ export default function EmployeesPage() {
               <label className="block text-sm font-medium text-slate-700" htmlFor="edit-employee-name">Full name<input className={`${inputClassName} mt-2`} id="edit-employee-name" onChange={(event) => setEditForm({ ...editForm, fullName: event.target.value })} required value={editForm.fullName} /></label>
               <label className="block text-sm font-medium text-slate-700" htmlFor="edit-employee-email">Email<input className={`${inputClassName} mt-2`} id="edit-employee-email" onChange={(event) => setEditForm({ ...editForm, email: event.target.value })} required type="email" value={editForm.email} /></label>
               <label className="block text-sm font-medium text-slate-700" htmlFor="edit-employee-designation">Designation / Role<input className={`${inputClassName} mt-2`} id="edit-employee-designation" onChange={(event) => setEditForm({ ...editForm, designation: event.target.value })} placeholder="e.g. Senior Frontend Developer, QA Engineer" value={editForm.designation} /></label>
+              <label className="block text-sm font-medium text-slate-700" htmlFor="edit-employee-phone">Phone<input className={`${inputClassName} mt-2`} id="edit-employee-phone" onChange={(event) => setEditForm({ ...editForm, phone: event.target.value })} placeholder="0300 1234567" value={editForm.phone} /></label>
+              <label className="block text-sm font-medium text-slate-700" htmlFor="edit-employee-whatsapp">WhatsApp number<input className={`${inputClassName} mt-2`} id="edit-employee-whatsapp" onChange={(event) => setEditForm({ ...editForm, whatsappNumber: event.target.value })} placeholder="923001234567" value={editForm.whatsappNumber} /></label>
               <label className="block text-sm font-medium text-slate-700" htmlFor="edit-employee-biometric-id">Desktop K50 Punch ID<input className={`${inputClassName} mt-2`} id="edit-employee-biometric-id" min="1" onChange={(event) => setEditForm({ ...editForm, biometricId: event.target.value })} placeholder="Existing desktop integration ID" type="number" value={editForm.biometricId} /><span className="mt-1 block text-xs font-normal text-slate-400">Used by the existing desktop K50 punch integration.</span></label>
               <label className="block text-sm font-medium text-slate-700" htmlFor="edit-employee-biometric-pin">Office Bridge PIN<input className={`${inputClassName} mt-2`} id="edit-employee-biometric-pin" onChange={(event) => setEditForm({ ...editForm, biometricPin: event.target.value })} placeholder="Device User ID (leave blank to unlink)" value={editForm.biometricPin} /><span className="mt-1 block text-xs font-normal text-slate-400">Links this employee to the deviceUserId sent by the local office bridge.</span></label>
               <label className="block text-sm font-medium text-slate-700" htmlFor="edit-employee-password">Reset password<input autoComplete="new-password" className={`${inputClassName} mt-2`} id="edit-employee-password" minLength={8} onChange={(event) => setEditForm({ ...editForm, password: event.target.value })} placeholder="Leave blank to keep current password" type="password" value={editForm.password} /></label>

@@ -22,6 +22,7 @@ const navigation = [
   { label: "Employees", href: "/employees", icon: "users" },
   { label: "Team Chat", href: "/team-chat", icon: "chat", unread: true },
   { label: "Reports", href: "/reports", icon: "reports" },
+  { label: "Doc Vault", href: "/doc-vault", icon: "vault", count: true },
   { label: "Codex Suite", href: "/suite", icon: "suite", badge: "Suite" },
 ];
 
@@ -85,6 +86,12 @@ function NavIcon({ name }) {
         <path d="M14 3v5h5M8 12h8M8 16h8" />
       </>
     ),
+    vault: (
+      <>
+        <path d="M12 3 20 6v5c0 5-3.4 8.2-8 10-4.6-1.8-8-5-8-10V6l8-3Z" />
+        <path d="M9 9h6v7H9zM10.5 12h3" />
+      </>
+    ),
   };
 
   return (
@@ -114,6 +121,7 @@ function SidebarContents({
   collapsed = false,
   onToggleCollapse,
   chatUnread = 0,
+  docVaultExpiringSoon = 0,
 }) {
   const employeeView = role === "employee";
   const realtimeStatus = useRealtimeStatus();
@@ -230,6 +238,8 @@ function SidebarContents({
                         {chatUnread > 99 ? "99+" : chatUnread}
                       </span>
                     ) : active ? <span className="ml-auto h-1.5 w-1.5 rounded-full bg-indigo-300" /> : null
+                  ) : item.count ? (
+                    docVaultExpiringSoon > 0 ? <span className="ml-auto inline-flex min-w-5 items-center justify-center rounded-full bg-amber-400 px-1.5 py-0.5 text-[10px] font-bold text-amber-950">{docVaultExpiringSoon > 99 ? "99+" : docVaultExpiringSoon}</span> : active ? <span className="ml-auto h-1.5 w-1.5 rounded-full bg-indigo-300" /> : null
                   ) : item.badge ? (
                     <span
                       className={`ml-auto inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-semibold tracking-wide ${
@@ -247,6 +257,9 @@ function SidebarContents({
               )}
               {collapsed && item.unread && chatUnread > 0 && (
                 <span className="absolute top-1 right-1 h-2 w-2 rounded-full bg-emerald-400 ring-2 ring-[#031d30]" />
+              )}
+              {collapsed && item.count && docVaultExpiringSoon > 0 && (
+                <span className="absolute top-0 right-0 h-2 w-2 rounded-full bg-amber-400 ring-2 ring-[#031d30]" />
               )}
             </Link>
           );
@@ -360,6 +373,7 @@ export default function Sidebar({ role, email, fullName, designation, onLogout, 
   const employeeView = role === "employee";
   const [menuOpen, setMenuOpen] = useState(false);
   const [chatUnread, setChatUnread] = useState(0);
+  const [docVaultExpiringSoon, setDocVaultExpiringSoon] = useState(0);
   const refreshChatUnread = useCallback(async () => {
     if (!session?.token) return;
     try {
@@ -370,9 +384,22 @@ export default function Sidebar({ role, email, fullName, designation, onLogout, 
   useEffect(() => {
     void refreshChatUnread();
   }, [refreshChatUnread]);
-  useWorkspaceUpdates(session?.token, ["chat", "employees"], (payload) => {
-    if (payload.eventName === "chat:new_message" || payload.eventName === "chat:read" || payload.resource === "employees" || payload.isFallbackPoll) {
+  const refreshDocVaultCount = useCallback(async () => {
+    if (employeeView || !session?.token) return;
+    try {
+      const data = await apiRequest("doc-vault", { token: session.token });
+      setDocVaultExpiringSoon(Number(data.summary?.expiringSoon) || 0);
+    } catch {}
+  }, [employeeView, session?.token]);
+  useEffect(() => {
+    void refreshDocVaultCount();
+    const timer = window.setInterval(refreshDocVaultCount, 60_000);
+    return () => window.clearInterval(timer);
+  }, [refreshDocVaultCount]);
+  useWorkspaceUpdates(session?.token, ["chat", "employees", "docVault"], (payload) => {
+    if (payload.eventName === "chat:new_message" || payload.eventName === "chat:read" || payload.resource === "employees" || payload.resource === "docVault" || payload.isFallbackPoll) {
       void refreshChatUnread();
+      void refreshDocVaultCount();
     }
   });
   const closeMenu = () => setMenuOpen(false);
@@ -411,6 +438,7 @@ export default function Sidebar({ role, email, fullName, designation, onLogout, 
           pathname={pathname}
           role={role}
           chatUnread={chatUnread}
+          docVaultExpiringSoon={docVaultExpiringSoon}
         />
       </aside>
 
@@ -440,6 +468,7 @@ export default function Sidebar({ role, email, fullName, designation, onLogout, 
           pathname={pathname}
           role={role}
           chatUnread={chatUnread}
+          docVaultExpiringSoon={docVaultExpiringSoon}
         />
       </aside>
     </>
