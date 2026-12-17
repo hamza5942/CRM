@@ -144,7 +144,7 @@ function SidebarContents({
   };
 
   const visibleNavigation = employeeView
-    ? navigation.filter((item) => ["/attendance", "/tasks", "/suite", "/team-chat"].includes(item.href))
+    ? navigation.filter((item) => ["/attendance", "/tasks", "/suite", "/team-chat", "/doc-vault"].includes(item.href))
     : navigation;
 
   const isLive = realtimeStatus === "connected";
@@ -385,12 +385,12 @@ export default function Sidebar({ role, email, fullName, designation, onLogout, 
     void refreshChatUnread();
   }, [refreshChatUnread]);
   const refreshDocVaultCount = useCallback(async () => {
-    if (employeeView || !session?.token) return;
+    if (!session?.token) return;
     try {
       const data = await apiRequest("doc-vault", { token: session.token });
       setDocVaultExpiringSoon(Number(data.summary?.expiringSoon) || 0);
     } catch {}
-  }, [employeeView, session?.token]);
+  }, [session?.token]);
   useEffect(() => {
     void refreshDocVaultCount();
     const timer = window.setInterval(refreshDocVaultCount, 60_000);

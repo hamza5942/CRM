@@ -80,11 +80,11 @@ export default function DocVaultPage() {
     try {
       const [vaultData, employeeData] = await Promise.all([
         apiRequest("doc-vault", { token: session.token }),
-        apiRequest("auth/users", { token: session.token }),
+        apiRequest("doc-vault/employees", { token: session.token }),
       ]);
       setDocuments(Array.isArray(vaultData.documents) ? vaultData.documents : []);
       setSummary(vaultData.summary || { total: 0, active: 0, expiringSoon: 0, expired: 0 });
-      setEmployees(Array.isArray(employeeData.users) ? employeeData.users.filter((person) => person.isActive !== false) : []);
+      setEmployees(Array.isArray(employeeData.employees) ? employeeData.employees : []);
       setError("");
     } catch (requestError) {
       if (requestError instanceof ApiError && requestError.status === 401) logout("Your sign-in session has expired. Please sign in again.");

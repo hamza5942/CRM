@@ -10,7 +10,7 @@ import { apiRequest } from "../lib/api";
 const SESSION_STORAGE_KEY = "codex.auth.session.v1";
 const LEGACY_SESSION_STORAGE_KEY = "northstar.auth.session";
 const VALID_ROLES = ["admin", "employee"];
-const EMPLOYEE_PATHS = ["/attendance", "/tasks", "/suite", "/team-chat"];
+const EMPLOYEE_PATHS = ["/attendance", "/tasks", "/suite", "/team-chat", "/doc-vault"];
 const ADMIN_ONLY_PATHS = ["/reports"];
 
 function isValidSession(value) {

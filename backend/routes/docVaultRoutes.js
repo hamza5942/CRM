@@ -3,7 +3,7 @@ const mongoose = require('mongoose');
 
 const TrackedDocument = require('../models/TrackedDocument');
 const User = require('../models/User');
-const { authMiddleware, isAdmin } = require('../middleware/authMiddleware');
+const { authMiddleware } = require('../middleware/authMiddleware');
 const { sendWhatsAppMessage } = require('../utils/whatsappBot');
 const { publishWorkspaceChange } = require('../realtime');
 
@@ -17,7 +17,7 @@ const EXPIRY_FORMATTER = new Intl.DateTimeFormat('en-GB', {
 });
 let reminderRunActive = false;
 
-router.use(authMiddleware, isAdmin);
+router.use(authMiddleware);
 
 function pktDateKey(value) {
   const parts = Object.fromEntries(PKT_FORMATTER.formatToParts(new Date(value)).map(({ type, value: part }) => [type, part]));
@@ -136,6 +136,20 @@ router.get('/', async (_req, res) => {
     expired: documents.filter((doc) => doc.status === 'Expired').length,
   };
   return res.json({ documents, summary });
+});
+
+router.get('/employees', async (_req, res) => {
+  const employees = await User.find({ role: 'employee', isActive: { $ne: false } })
+    .select('_id fullName email phone whatsappNumber')
+    .sort({ fullName: 1 })
+    .lean();
+  return res.json({ employees: employees.map((employee) => ({
+    id: employee._id.toString(),
+    fullName: employee.fullName,
+    email: employee.email,
+    phone: employee.phone || '',
+    whatsappNumber: employee.whatsappNumber || '',
+  })) });
 });
 
 router.post('/', async (req, res) => {
